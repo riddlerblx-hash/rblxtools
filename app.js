@@ -38,6 +38,7 @@ const {
   unlinkDiscordAccount,
 } = require("./discord-tools-links");
 const {
+  assertDiscordBotEntitlementStoreWritable,
   claimDiscordServer,
   consumeDiscordServerUse,
   createServerClaimCode,
@@ -1885,8 +1886,8 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
           await grantPurchasedUses(session);
         }
 
-        if (session.mode === "payment" && session.payment_status === "paid" && session.metadata?.productType === "discord_bot_license") {
-          await grantDiscordBotLicense(session);
+        if (session.payment_status === "paid" && session.metadata?.productType === "discord_bot_license") {
+          await fulfillDiscordBotLicenseCheckout(session);
         }
 
         if (session.mode === "subscription" && session.metadata && session.metadata.appUserId) {
@@ -1916,6 +1917,10 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
 
       case "checkout.session.async_payment_succeeded": {
         const session = event.data.object;
+        if (session.metadata?.productType === "discord_bot_license") {
+          await fulfillDiscordBotLicenseCheckout(session);
+          await recordStripeCheckoutPurchase(session);
+        }
         await recordVerifiedRewardsPurchase(session);
         await updateReferralCheckoutStatus(session, "confirmed");
         await recordReferralCommissionFromCheckout(session);
@@ -1946,7 +1951,7 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
         const subscription = event.data.object;
         if (isDiscordBotUnlimitedSubscription(subscription)) {
           await setUnlimitedSubscription(subscription);
-        } else {
+        } else if (!isDiscordBotLicenseSubscription(subscription)) {
           await syncSubscriptionStateFromStripeSubscription(subscription);
         }
         break;
@@ -1954,6 +1959,10 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
 
       case "invoice.paid": {
         const invoice = event.data.object;
+        if (isDiscordBotLicenseSubscription(getInvoiceSubscriptionDetails(invoice))) {
+          await fulfillDiscordBotLicenseInvoice(invoice);
+          break;
+        }
         if (isDiscordBotUnlimitedInvoice(invoice)) {
           break;
         }
@@ -1981,7 +1990,7 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
 
       case "invoice.payment_failed": {
         const invoice = event.data.object;
-        if (isDiscordBotUnlimitedInvoice(invoice)) {
+        if (isDiscordBotUnlimitedInvoice(invoice) || isDiscordBotLicenseSubscription(getInvoiceSubscriptionDetails(invoice))) {
           break;
         }
         const customerId =
@@ -4311,7 +4320,7 @@ async function getStripeMembershipFromSubscriptions(customerId) {
     return null;
   }
 
-  const rankedItems = items.filter(Boolean).filter((subscription) => !isDiscordBotUnlimitedSubscription(subscription)).sort(rankStripeSubscription);
+  const rankedItems = items.filter(Boolean).filter((subscription) => !isDiscordBotUnlimitedSubscription(subscription) && !isDiscordBotLicenseSubscription(subscription)).sort(rankStripeSubscription);
   const subscription = rankedItems[0];
   if (!subscription) {
     return null;
@@ -4351,7 +4360,7 @@ async function getStripeMembershipFromInvoices(customerId) {
   const paidInvoices = items
     .filter((invoice) => {
       const paid = invoice?.paid === true || String(invoice?.status || "").toLowerCase() === "paid";
-      return paid && !isDiscordBotUnlimitedInvoice(invoice);
+      return paid && !isDiscordBotUnlimitedInvoice(invoice) && !isDiscordBotLicenseSubscription(getInvoiceSubscriptionDetails(invoice));
     })
     .sort((left, right) => {
       const leftTime = Number(left?.status_transitions?.paid_at || left?.created || 0);
@@ -4776,6 +4785,14 @@ function getStripePriceProductId(price) {
 
 function getStripePriceId(price) {
   return String(price?.id || "").trim();
+}
+
+function isDiscordBotLicenseSubscription(subscription) {
+  return subscription?.metadata?.productType === "discord_bot_license";
+}
+
+function getInvoiceSubscriptionDetails(invoice) {
+  return invoice?.parent?.subscription_details || invoice?.subscription_details;
 }
 
 function isDiscordBotUnlimitedSubscription(subscription) {
@@ -5348,7 +5365,7 @@ async function syncLatestStripeSubscriptionForCustomer(customerId, debug = null)
     limit: 10,
   });
 
-  const items = Array.isArray(subscriptions?.data) ? subscriptions.data.filter(Boolean).filter((subscription) => !isDiscordBotUnlimitedSubscription(subscription)) : [];
+  const items = Array.isArray(subscriptions?.data) ? subscriptions.data.filter(Boolean).filter((subscription) => !isDiscordBotUnlimitedSubscription(subscription) && !isDiscordBotLicenseSubscription(subscription)) : [];
   if (!items.length) {
     if (debug) {
       debug.subscriptionSyncResult = "no_subscriptions";
@@ -5384,7 +5401,7 @@ async function getPrimaryStripeSubscriptionForCustomer(customerId, options = {})
     status: "all",
     limit: 25,
   });
-  const items = Array.isArray(subscriptions?.data) ? subscriptions.data.filter(Boolean).filter((subscription) => !isDiscordBotUnlimitedSubscription(subscription)) : [];
+  const items = Array.isArray(subscriptions?.data) ? subscriptions.data.filter(Boolean).filter((subscription) => !isDiscordBotUnlimitedSubscription(subscription) && !isDiscordBotLicenseSubscription(subscription)) : [];
   const permittedStatuses = options.retentionEligible
     ? ["active", "trialing", "past_due"]
     : null;
@@ -11902,6 +11919,29 @@ async function getDiscordBotAnnualLaunchCoupon() {
   );
 }
 
+async function fulfillDiscordBotLicenseInvoice(invoice) {
+  const details = getInvoiceSubscriptionDetails(invoice);
+  const subscriptionId = details?.subscription || invoice?.subscription;
+  if (invoice.status !== "paid" || !["subscription_create", "subscription_cycle"].includes(invoice.billing_reason)) return null;
+  const period = invoice.lines?.data?.find((line) =>
+    (line.parent?.type === "subscription_item_details" && !line.parent.subscription_item_details?.proration) ||
+    (line.type === "subscription" && !line.proration)
+  )?.period;
+  if (typeof subscriptionId !== "string" || !Number.isFinite(period?.end) || !Number.isFinite(period.start) || period.end <= period.start) {
+    throw new Error("Paid Discord Bot invoice is missing its subscription period.");
+  }
+  return grantDiscordBotLicense({ id: subscriptionId, metadata: details.metadata }, period.end);
+}
+
+async function fulfillDiscordBotLicenseCheckout(session) {
+  if (session.payment_status !== "paid" || session.metadata?.productType !== "discord_bot_license") return null;
+  if (session.mode === "payment") return grantDiscordBotLicense(session);
+  if (session.mode !== "subscription" || typeof session.subscription !== "string") return null;
+  const invoices = await stripeClient.invoices.list({ subscription: session.subscription, status: "paid", limit: 10 });
+  const invoice = invoices.data.find((entry) => ["subscription_create", "subscription_cycle"].includes(entry.billing_reason));
+  return invoice ? fulfillDiscordBotLicenseInvoice(invoice) : null;
+}
+
 app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
   try {
     assertStripePortalConfigured();
@@ -11909,22 +11949,36 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
     const user = await requireAuthenticatedUser(req);
     const requestedPlan = String(req.body?.billingPeriod || req.body?.licensePlan || req.body?.plan || "monthly").trim().toLowerCase().replace(/[^a-z]/g, "");
     const planKey = ({ week: "weekly", month: "monthly", year: "annual" })[requestedPlan] || requestedPlan;
-    const plan = DISCORD_BOT_LICENSE_PLANS[planKey];
+    const plan = Object.hasOwn(DISCORD_BOT_LICENSE_PLANS, planKey) ? DISCORD_BOT_LICENSE_PLANS[planKey] : null;
     if (!plan) return res.status(400).json({ error: "Choose a weekly, monthly, or annual Discord Bot license." });
+    const purchaseType = req.body?.purchaseType ?? "one_time";
+    if (!["one_time", "recurring"].includes(purchaseType)) {
+      return res.status(400).json({ error: "Choose a one-time purchase or auto-renewal." });
+    }
+    const recurring = purchaseType === "recurring";
+    await assertDiscordBotEntitlementStoreWritable();
     const customerParams = await getStripeCheckoutCustomerParams(user);
+    const metadata = { appUserId: user.id, productType: "discord_bot_license", discordBotLicensePlan: planKey, discordBotLicenseDays: String(plan.days) };
+    const priceData = {
+      currency: "usd",
+      unit_amount: plan.amount,
+      product_data: { name: plan.label, description: `${plan.days}-day RBLXTools Discord Bot license` },
+      ...(recurring ? { recurring: { interval: "day", interval_count: plan.days } } : {}),
+    };
     let annualDiscount = {};
     if (planKey === "annual") {
       const coupon = await getDiscordBotAnnualLaunchCoupon();
       annualDiscount = { discounts: [{ coupon: coupon.id }] };
     }
     const checkoutSession = await stripeClient.checkout.sessions.create({
-      mode: "payment",
+      mode: recurring ? "subscription" : "payment",
       ...customerParams,
-      line_items: [{ price_data: { currency: "usd", unit_amount: plan.amount, product_data: { name: plan.label, description: `${plan.days}-day RBLXTools Discord Bot license` } }, quantity: 1 }],
+      line_items: [{ price_data: priceData, quantity: 1 }],
+      ...(recurring ? { subscription_data: { metadata } } : {}),
       ...buildCheckoutReturnOptions(req, `${getSanitizedAppBaseUrl()}/purchase-success?session_id={CHECKOUT_SESSION_ID}`, getSafeDiscordBotStoreCancelUrl()),
       ...annualDiscount,
       client_reference_id: user.id,
-      metadata: { appUserId: user.id, productType: "discord_bot_license", discordBotLicensePlan: planKey, discordBotLicenseDays: String(plan.days) },
+      metadata,
     });
     return res.json(buildCheckoutSessionResponse(checkoutSession, null));
   } catch (error) {
@@ -11937,12 +11991,21 @@ app.post("/store/confirm-discord-bot-license-checkout", async (req, res) => {
   try {
     assertStripePortalConfigured();
     const user = await requireAuthenticatedUser(req);
-    const session = await stripeClient.checkout.sessions.retrieve(String(req.body?.sessionId || "").trim());
-    if (String(session?.metadata?.appUserId || "") !== String(user.id) || session?.metadata?.productType !== "discord_bot_license" || session?.payment_status !== "paid") return res.status(403).json({ error: "That Discord Bot license purchase is not available." });
-    const license = await grantDiscordBotLicense(session);
-    await recordStripeCheckoutPurchase(session);
-    await recordVerifiedRewardsPurchase(session);
-    return res.json({ ok: true, license: { code: license.code, plan: license.plan, expiresAt: license.expiresAt } });
+    const sessionId = String(req.body?.sessionId || "").trim();
+    if (!sessionId) return res.status(400).json({ error: "A checkout session ID is required." });
+    const session = await stripeClient.checkout.sessions.retrieve(sessionId);
+    if (String(session?.metadata?.appUserId || "") !== String(user.id) || session?.metadata?.productType !== "discord_bot_license") {
+      return res.status(403).json({ error: "That Discord Bot license purchase is not available." });
+    }
+    const license = await fulfillDiscordBotLicenseCheckout(session);
+    if (!license) return res.status(202).json({ pending: true });
+    try {
+      await recordStripeCheckoutPurchase(session);
+      await recordVerifiedRewardsPurchase(session);
+    } catch (error) {
+      console.error("Could not record fulfilled Discord Bot purchase:", error.message);
+    }
+    return res.json({ ok: true, license: { code: license.code, plan: license.plan, expiresAt: license.expiresAt, recurring: session.mode === "subscription" } });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not confirm the Discord Bot license." });
   }
@@ -12131,7 +12194,7 @@ app.get("/auth/membership-pricing", async (_req, res) => {
   
   app.get("/auth/checkout-session-summary", async (req, res) => {
     try {
-      assertStripeCheckoutConfigured();
+      assertStripePortalConfigured();
       const user = await requireAuthenticatedUser(req);
       const sessionId = String(req.query?.session_id || "").trim();
       if (!sessionId) {
@@ -12402,7 +12465,7 @@ async function getRetentionSubscriptionForCustomer(customerId) {
   // fresh discounted checkout rather than being shown a dead-end message.
   const listed = await stripeClient.subscriptions.list({ customer: customerId, status: "all", limit: 25 });
   const prior = (Array.isArray(listed?.data) ? listed.data : [])
-    .filter((subscription) => !isDiscordBotUnlimitedSubscription(subscription))
+    .filter((subscription) => !isDiscordBotUnlimitedSubscription(subscription) && !isDiscordBotLicenseSubscription(subscription))
     .filter((subscription) => Array.isArray(subscription?.items?.data) && subscription.items.data.some((item) => item?.price?.recurring?.interval))
     .sort(rankStripeSubscription)[0] || null;
   return { subscription: prior, requiresRejoinCheckout: Boolean(prior) };

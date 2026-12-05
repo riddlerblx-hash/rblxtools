@@ -1,7 +1,8 @@
 const fs = require("fs/promises");
+const { W_OK } = require("fs").constants;
 const path = require("path");
 const { tmpdir } = require("os");
-const { randomBytes } = require("crypto");
+const { randomBytes, randomInt } = require("crypto");
 
 // Production state must survive OpenLiteSpeed and PM2 process restarts; local development can use the temporary directory.
 const STATE_DIR = String(process.env.RBLXTOOLS_STATE_DIR || (process.platform === "linux" ? "/usr/local/lsws/rblxtools-state" : path.join(tmpdir(), "rblxtools-state"))).trim();
@@ -33,6 +34,19 @@ function normalizeStore(parsed) {
 async function readStore() {
   try { return normalizeStore(JSON.parse(await fs.readFile(STORE_PATH, "utf8"))); }
   catch (error) { if (error && error.code === "ENOENT") return emptyStore(); throw error; }
+}
+
+async function assertDiscordBotEntitlementStoreWritable() {
+  try {
+    await fs.mkdir(STATE_DIR, { recursive: true });
+    await fs.access(STATE_DIR, W_OK);
+    await readStore();
+  } catch (cause) {
+    console.error("Discord bot entitlement store unavailable:", cause.message);
+    const error = new Error("Discord Bot license checkout is temporarily unavailable. Please try again later.");
+    error.statusCode = 503;
+    throw error;
+  }
 }
 
 async function updateStore(update) {
@@ -118,11 +132,11 @@ function buildDashboard(store, appUserId) {
 
 function makeLicenseCode(store) {
   let code = "";
-  do { code = Array.from({ length: 4 }, () => String(Math.floor(1000 + Math.random() * 9000))).join("-"); } while (store.licensesByCode[code]);
+  do { code = Array.from({ length: 4 }, () => String(randomInt(1000, 10000))).join("-"); } while (store.licensesByCode[code]);
   return code;
 }
 
-async function grantDiscordBotLicense(session) {
+async function grantDiscordBotLicense(session, paidThrough) {
   const userId = String(session?.metadata?.appUserId || "").trim();
   const sessionId = String(session?.id || "").trim();
   const days = Number.parseInt(session?.metadata?.discordBotLicenseDays, 10);
@@ -130,9 +144,18 @@ async function grantDiscordBotLicense(session) {
   if (!userId || !sessionId || !Number.isFinite(days) || days < 1 || !["weekly", "monthly", "annual"].includes(plan)) throw new Error("Discord bot license checkout metadata is invalid.");
   return updateStore((store) => {
     const priorCode = store.processedLicenseCheckoutIds[sessionId];
-    if (priorCode && store.licensesByCode[priorCode]) return store.licensesByCode[priorCode];
-    const now = new Date(); const expiresAt = new Date(now.getTime() + days * 86400000).toISOString(); const code = makeLicenseCode(store);
-    const license = { code, appUserId: userId, plan, issuedAt: now.toISOString(), expiresAt, stripeCheckoutSessionId: sessionId, lastVerifiedAt: null };
+    const prior = store.licensesByCode[priorCode];
+    if (prior) {
+      if (paidThrough && !prior.expiredByAdminAt && paidThrough * 1000 > Date.parse(prior.expiresAt)) {
+        prior.expiresAt = toIsoFromUnix(paidThrough);
+      }
+      return prior;
+    }
+    const now = new Date();
+    const expiresAt = paidThrough ? toIsoFromUnix(paidThrough) : new Date(now.getTime() + days * 86400000).toISOString();
+    const code = makeLicenseCode(store);
+    const stripeReference = paidThrough ? { stripeSubscriptionId: sessionId } : { stripeCheckoutSessionId: sessionId };
+    const license = { code, appUserId: userId, plan, issuedAt: now.toISOString(), expiresAt, ...stripeReference, lastVerifiedAt: null };
     store.licensesByCode[code] = license; store.processedLicenseCheckoutIds[sessionId] = code;
     return license;
   });
@@ -205,7 +228,7 @@ async function activateDiscordBotLicense({ code, guildId, guildName }) {
     const assignedElsewhere = Object.values(store.serversByGuildId || {}).find((server) => String(server?.licenseCode || "").toUpperCase() === normalizedCode && String(server?.guildId || "") !== normalizedGuildId && !server.unclaimedAt);
     if (assignedElsewhere) { const error = new Error("This license is already verified in another Discord server."); error.statusCode = 409; throw error; }
     const current = store.serversByGuildId[normalizedGuildId];
-    if (current && current.licenseCode && String(current.licenseCode).toUpperCase() !== normalizedCode && !current.unclaimedAt) { const error = new Error("This Discord server already has a verified license."); error.statusCode = 409; throw error; }
+    if (current && activeLicense(store, current.licenseCode) && String(current.licenseCode).toUpperCase() !== normalizedCode && !current.unclaimedAt) { const error = new Error("This Discord server already has a verified license."); error.statusCode = 409; throw error; }
     const server = current || { guildId: normalizedGuildId, appUserId: String(license.appUserId || ""), usedUses: 0, totalUses: 0, dailyUserUseCounts: {}, ...dashboardDraft({}) };
     server.appUserId = String(license.appUserId || server.appUserId || "");
     server.licenseCode = normalizedCode;
@@ -383,4 +406,4 @@ async function consumeDiscordServerUse({ guildId, discordUserId, discordRoleIds,
   });
 }
 
-module.exports = { activateDiscordBotLicense, claimDiscordServer, consumeDiscordServerUse, createServerClaimCode, expireDiscordBotLicense, getAccountOverviewPreference, getBotDashboard, getDiscordServerAccess, getDiscordServerCommandPolicy, getDiscordServerUsageSummary, getPurchasedUses, getUnlimitedSubscription, getUsageCounterSnapshots, grantAdminDiscordBotLicense, grantComplimentaryUnlimited, grantComplimentaryUses, grantPurchasedUses, grantDiscordBotLicense, isUnlimitedActive, listDiscordBotLicenses, setAccountOverviewPreference, setUnlimitedSubscription, updateServerSettings, updateServerControls, syncDiscordServerChannels, setDiscordServerUsageCounter, resetMemberDailyUse, unclaimServer, verifyDiscordBotLicense };
+module.exports = { assertDiscordBotEntitlementStoreWritable, activateDiscordBotLicense, claimDiscordServer, consumeDiscordServerUse, createServerClaimCode, expireDiscordBotLicense, getAccountOverviewPreference, getBotDashboard, getDiscordServerAccess, getDiscordServerCommandPolicy, getDiscordServerUsageSummary, getPurchasedUses, getUnlimitedSubscription, getUsageCounterSnapshots, grantAdminDiscordBotLicense, grantComplimentaryUnlimited, grantComplimentaryUses, grantPurchasedUses, grantDiscordBotLicense, isUnlimitedActive, listDiscordBotLicenses, setAccountOverviewPreference, setUnlimitedSubscription, updateServerSettings, updateServerControls, syncDiscordServerChannels, setDiscordServerUsageCounter, resetMemberDailyUse, unclaimServer, verifyDiscordBotLicense };
