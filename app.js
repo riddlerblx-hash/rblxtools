@@ -1875,8 +1875,7 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
         const session = event.data.object;
 
         if (
-          session.mode === "payment" &&
-          session.payment_status === "paid" &&
+          isCompletedOneTimeCheckout(session) &&
           session.metadata?.aiTokenQuantity
         ) {
           await grantAITokensFromStripeCheckout(session);
@@ -1886,7 +1885,7 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
           await grantPurchasedUses(session);
         }
 
-        if (session.payment_status === "paid" && session.metadata?.productType === "discord_bot_license") {
+        if (session.metadata?.productType === "discord_bot_license") {
           await fulfillDiscordBotLicenseCheckout(session);
         }
 
@@ -2331,99 +2330,63 @@ function buildCheckoutReturnOptions(req, successUrl, cancelUrl) {
   };
 }
 
-async function getStripePromotionOptions(req, priceId, user) {
+async function loadStripeCheckoutPromotion(promotionCode) {
+  const reference = promotionCode?.promotion?.coupon || promotionCode?.coupon;
+  const couponId = typeof reference === "string" ? reference : reference?.id;
+  const coupon = couponId ? await stripeClient.coupons.retrieve(couponId, { expand: ["applies_to", "currency_options"] }) : null;
+  return { promotionCode, coupon };
+}
+
+function isActiveCheckoutPromotion({ promotionCode, coupon }) {
+  const now = Date.now() / 1000;
+  return Boolean(promotionCode?.active && coupon?.valid &&
+    (!promotionCode.expires_at || promotionCode.expires_at > now) &&
+    (!coupon.redeem_by || coupon.redeem_by > now) &&
+    (promotionCode.max_redemptions == null || promotionCode.times_redeemed < promotionCode.max_redemptions) &&
+    (coupon.max_redemptions == null || coupon.times_redeemed < coupon.max_redemptions));
+}
+
+function getCheckoutPromotionDiscount({ promotionCode, coupon }, user, purchase) {
+  if (!isActiveCheckoutPromotion({ promotionCode, coupon })) return 0;
+  const restrictedUser = coupon.metadata?.appUserId || promotionCode.metadata?.appUserId;
+  if (restrictedUser && String(restrictedUser) !== String(user.id)) return 0;
+  if (promotionCode.customer && promotionCode.customer !== purchase.customer) return 0;
+  const requiredPrice = promotionCode.metadata?.checkoutPriceId;
+  if (requiredPrice && requiredPrice !== purchase.priceId) return 0;
+  const products = coupon.applies_to?.products || [];
+  if (products.length && !products.includes(purchase.product)) return 0;
+  const restrictions = promotionCode.restrictions || {};
+  if (restrictions.first_time_transaction && purchase.hasPriorTransaction) return 0;
+  const minimum = restrictions.currency_options?.[purchase.currency]?.minimum_amount ??
+    (restrictions.minimum_amount_currency === purchase.currency ? restrictions.minimum_amount : null);
+  if ((restrictions.minimum_amount != null && minimum == null) || (minimum != null && purchase.amount < minimum)) return 0;
+  if (coupon.percent_off) return Math.round(purchase.amount * coupon.percent_off / 100);
+  const amountOff = coupon.currency_options?.[purchase.currency]?.amount_off ??
+    (coupon.currency === purchase.currency ? coupon.amount_off : 0);
+  return Math.max(0, Math.min(purchase.amount, Number(amountOff) || 0));
+}
+
+async function getStripePromotionOptions(req, priceId, user, baseAmountCents, customerId, productId) {
   const code = normalizeCouponCode(req.body?.promotionCode);
   if (!code) return {};
-  const matches = await stripeClient.promotionCodes.list({ code, active: true, limit: 1, expand: ["data.coupon"] });
-  const listedPromotionCode = matches.data?.[0];
-  if (!listedPromotionCode || normalizeCouponCode(listedPromotionCode.code) !== code) {
-    const error = new Error("This promotion code does not exist.");
-    error.statusCode = 400;
-    throw error;
-  }
-  const promotionCode = await stripeClient.promotionCodes.retrieve(listedPromotionCode.id, {
-    expand: ["coupon", "promotion.coupon"],
-  });
-  const couponReference = promotionCode.promotion?.coupon || promotionCode.coupon || null;
-  const coupon = typeof couponReference === "string"
-    ? await stripeClient.coupons.retrieve(couponReference)
-    : couponReference || {};
-  const restrictedUserId = String(coupon?.metadata?.appUserId || "").trim();
-  if (restrictedUserId && restrictedUserId !== String(user?.id || "")) {
-    const error = new Error("This private promotion is not available for this account.");
-    error.statusCode = 403;
-    throw error;
-  }
-  const expiresAt = Number(promotionCode.expires_at || coupon.redeem_by || 0) * 1000;
-  if (!promotionCode.active || (expiresAt && expiresAt <= Date.now())) {
-    const error = new Error("This promotion code has expired.");
-    error.statusCode = 400;
-    throw error;
-  }
-  const maxRedemptions = Number.isFinite(promotionCode.max_redemptions)
-    ? promotionCode.max_redemptions
-    : Number.isFinite(coupon.max_redemptions) ? coupon.max_redemptions : null;
-  if (maxRedemptions !== null && Number(promotionCode.times_redeemed || 0) >= maxRedemptions) {
-    const error = new Error("This promotion code is no longer available.");
-    error.statusCode = 400;
-    throw error;
-  }
-  let discountAmount = 0;
-  let product = null;
-  let allowedProducts = [];
-  let priceAmount = 0;
-  let priceCurrency = "usd";
-  const couponAmountOff = Math.max(0, Number(
-    coupon.amount_off ?? coupon.currency_options?.usd?.amount_off ?? 0
-  ) || 0);
-  if (priceId) {
-    const price = await stripeClient.prices.retrieve(priceId);
-    product = typeof price?.product === "string" ? price.product : price?.product?.id;
-    allowedProducts = Array.isArray(coupon.applies_to?.products) ? coupon.applies_to.products : [];
-    if (allowedProducts.length && !allowedProducts.includes(product)) {
-      const error = new Error("This promotion code is not valid for this purchase.");
-      error.statusCode = 400;
-      throw error;
-    }
-    priceAmount = Math.max(0, Number(price?.unit_amount) || 0);
-    priceCurrency = String(price?.currency || "usd").toLowerCase();
-    const currencySpecificAmountOff = Math.max(0, Number(
-      coupon.currency_options?.[priceCurrency]?.amount_off ?? 0
-    ) || 0);
-    discountAmount = coupon.percent_off
-      ? Math.round(priceAmount * (Number(coupon.percent_off) / 100))
-      : Math.min(priceAmount, Math.max(couponAmountOff, currencySpecificAmountOff));
-    console.info("Stripe promotion diagnostic", {
-      code,
-      promotionCodeId: promotionCode.id,
-      couponId: coupon.id || null,
-      couponAmountOff,
-      couponCurrency: priceCurrency,
-      couponPercentOff: coupon.percent_off ?? null,
-      couponProductIds: allowedProducts,
-      checkoutPriceId: priceId,
-      checkoutProductId: product || null,
-      checkoutPriceAmount: priceAmount,
-      calculatedDiscountAmount: discountAmount,
-    });
-  }
-  const options = { discounts: [{ promotion_code: promotionCode.id }] };
-  Object.defineProperty(options, "promotion", {
-    value: {
-      code,
-      discountAmount,
-      promotionCodeId: promotionCode.id,
-      couponId: coupon.id || null,
-      couponAmountOff,
-      couponPercentOff: coupon.percent_off ?? null,
-      couponProductIds: allowedProducts,
-      checkoutPriceId: priceId || null,
-      checkoutProductId: product || null,
-      checkoutPriceAmount: priceAmount,
-      checkoutCurrency: priceCurrency,
-    },
-    enumerable: false,
-  });
+  const customer = customerId || "";
+  const matches = await stripeClient.promotionCodes.list({ code, active: true, limit: 100 });
+  const candidates = matches.data.filter((entry) => normalizeCouponCode(entry.code) === code);
+  const match = candidates.find((entry) => customer && entry.customer === customer) || candidates.find((entry) => !entry.customer);
+  if (!match) throw Object.assign(new Error("This promotion code is unavailable for this account."), { statusCode: 400 });
+  const promotion = await loadStripeCheckoutPromotion(match);
+  const price = priceId ? await stripeClient.prices.retrieve(priceId) : null;
+  const purchase = {
+    amount: price?.unit_amount ?? baseAmountCents ?? 0,
+    currency: price?.currency || "usd",
+    product: (typeof price?.product === "string" ? price.product : price?.product?.id) || productId,
+    priceId,
+    customer,
+  };
+  const discountAmount = getCheckoutPromotionDiscount(promotion, user, purchase);
+  if (!discountAmount) throw Object.assign(new Error("This promotion code cannot be used with this purchase."), { statusCode: 400 });
+  const options = { discounts: [{ promotion_code: match.id }] };
+  Object.defineProperty(options, "promotion", { value: { code, discountAmount, couponId: promotion.coupon.id } });
   return options;
 }
 
@@ -2521,14 +2484,15 @@ async function getStripeAffiliateDiscountOptions(req, user, priceId, baseAmountC
   return options;
 }
 
-async function getStripeCheckoutDiscountOptions(req, user, priceId, baseAmountCents) {
-  if (normalizeCouponCode(req.body?.promotionCode)) return getStripePromotionOptions(req, priceId, user);
+async function getStripeCheckoutDiscountOptions(req, user, priceId, baseAmountCents, customerId) {
+  if (normalizeCouponCode(req.body?.promotionCode)) return getStripePromotionOptions(req, priceId, user, baseAmountCents, customerId);
+  if (req.body?.skipAutomaticDiscount === true) return {};
   return getStripeAffiliateDiscountOptions(req, user, priceId, baseAmountCents);
 }
 
-function assertStripePromotionDiscount(req, checkoutSession, promotion) {
+function assertStripePromotionDiscount(req, checkoutSession) {
   if (!normalizeCouponCode(req.body?.promotionCode)) return;
-  if (Number(checkoutSession?.total_details?.amount_discount || 0) > 0 || Number(promotion?.discountAmount || 0) > 0) return;
+  if (Number(checkoutSession?.total_details?.amount_discount || 0) > 0) return;
   const error = new Error("This promotion code is not valid for this purchase.");
   error.statusCode = 400;
   throw error;
@@ -8221,23 +8185,18 @@ app.get("/auth/stripe/diagnostic", (_req, res) => {
 });
 
 function buildCheckoutSessionResponse(checkoutSession, promotion) {
-  const subtotal = checkoutSession.amount_subtotal ?? null;
-  const stripeDiscount = Number(checkoutSession.total_details?.amount_discount || 0);
-  const discount = Math.max(stripeDiscount, Number(promotion?.discountAmount || 0));
-  const total = Number(checkoutSession.amount_total);
-  const discountedTotal = discount > 0 && Number.isFinite(Number(subtotal)) && Number.isFinite(total)
-    ? Math.min(total, Math.max(0, Number(subtotal) - discount))
-    : checkoutSession.amount_total ?? null;
+  const discount = Number(checkoutSession.total_details?.amount_discount || 0);
   return {
     ok: true,
     url: checkoutSession.url,
     clientSecret: checkoutSession.client_secret || null,
     publishableKey: STRIPE_PUBLISHABLE_KEY || null,
     uiMode: checkoutSession.ui_mode || null,
-    amountSubtotal: subtotal,
-    amountTotal: discountedTotal,
+    sessionId: checkoutSession.id,
+    amountSubtotal: checkoutSession.amount_subtotal ?? null,
+    amountTotal: checkoutSession.amount_total ?? null,
     amountDiscount: discount,
-    promotionDiagnostic: promotion || null,
+    appliedPromotion: discount > 0 ? { code: promotion?.code || "Automatic discount", affiliate: Boolean(promotion?.affiliate) } : null,
     embeddedCheckoutEnabled: Boolean(STRIPE_PUBLISHABLE_KEY && stripeClient),
   };
 }
@@ -11392,6 +11351,72 @@ app.post("/admin/start-chat-rain", async (req, res) => {
   }
 });
 
+app.get("/store/checkout-saved-coupons", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    assertStripePortalConfigured();
+    const user = await requireAuthenticatedUser(req);
+    const sessionId = String(req.query?.session_id || "");
+    if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) return res.status(400).json({ error: "A checkout session ID is required." });
+    const session = await stripeClient.checkout.sessions.retrieve(sessionId);
+    if (String(session.client_reference_id || session.metadata?.appUserId || "") !== String(user.id)) {
+      return res.status(403).json({ error: "That checkout does not belong to this account." });
+    }
+
+    const customer = typeof session.customer === "string" ? session.customer : "";
+    const ledgerQuery = buildTablePath(ACCOUNT_TRANSACTIONS_TABLE,
+      `?user_id=eq.${encodeURIComponent(user.id)}&category=eq.coupon&select=note&order=created_at.desc&limit=50`);
+    const [rows, customerPromotions, lineItems] = await Promise.all([
+      supabaseRequest(ledgerQuery).catch((error) => {
+        if (error.statusCode === 404) return [];
+        throw error;
+      }),
+      customer ? stripeClient.promotionCodes.list({ customer, active: true, limit: 100 }) : { data: [] },
+      stripeClient.checkout.sessions.listLineItems(session.id, { limit: 1 }),
+    ]);
+    const saved = new Map(customerPromotions.data.map((promotion) => [normalizeCouponCode(promotion.code), promotion]));
+    for (const row of rows) {
+      const code = normalizeCouponCode(String(row.note || "").match(/(?:^|;\s*)code ([a-z0-9_-]+)(?:;|$)/i)?.[1]);
+      if (code && !saved.has(code)) saved.set(code, null);
+    }
+
+    const promotions = await Promise.all([...saved].map(async ([code, entry]) => {
+      const match = entry || (await stripeClient.promotionCodes.list({ code, active: true, limit: 10 })).data.find((promo) =>
+        normalizeCouponCode(promo.code) === code && (!promo.customer || promo.customer === customer));
+      if (!match) return null;
+      const promotion = await loadStripeCheckoutPromotion(match);
+      const owner = promotion.coupon?.metadata?.appUserId || match.metadata?.appUserId;
+      return isActiveCheckoutPromotion(promotion) && (!owner || String(owner) === String(user.id)) ? promotion : null;
+    }));
+    const price = lineItems.data[0]?.price;
+    const product = price?.product;
+    const purchase = {
+      priceId: price?.id,
+      amount: session.amount_subtotal ?? 0,
+      currency: session.currency || "usd",
+      product: typeof product === "string" ? product : product?.id,
+      customer,
+      hasPriorTransaction: false,
+    };
+    if (customer && promotions.some((entry) => entry?.promotionCode?.restrictions?.first_time_transaction)) {
+      const [payments, invoices] = await Promise.all([
+        stripeClient.paymentIntents.list({ customer, limit: 1 }),
+        stripeClient.invoices.list({ customer, limit: 100 }),
+      ]);
+      purchase.hasPriorTransaction = payments.data.length > 0 || invoices.data.some((invoice) => invoice.status !== "void");
+    }
+    return res.json({
+      coupons: promotions.filter(Boolean).map((promotion) => ({
+        code: promotion.promotionCode.code,
+        eligible: getCheckoutPromotionDiscount(promotion, user, purchase) > 0,
+      })),
+    });
+  } catch (error) {
+    console.error("Could not load saved checkout coupons:", error.message);
+    return res.status(error.statusCode || 500).json({ error: "Saved coupons could not be loaded." });
+  }
+});
+
 app.get("/coupon-status", async (req, res) => {
   try {
     const code = normalizeCouponCode(req.query.code);
@@ -11600,7 +11625,7 @@ app.post("/store/create-ai-token-checkout", async (req, res) => {
     const customerParams = await getStripeCheckoutCustomerParams(user);
     const priceId = await resolveAITokenPackagePrice(packageDefinition);
     const referralCode = normalizeReferralCode(req.body?.referralCode);
-    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, priceId);
+    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, priceId, undefined, customerParams.customer);
     const checkoutSession = await stripeClient.checkout.sessions.create({
       mode: "payment",
       ...customerParams,
@@ -11618,7 +11643,7 @@ app.post("/store/create-ai-token-checkout", async (req, res) => {
     });
 
     await recordReferralCheckoutStarted(checkoutSession);
-    assertStripePromotionDiscount(req, checkoutSession, promotionOptions.promotion);
+    assertStripePromotionDiscount(req, checkoutSession);
     return res.json(buildCheckoutSessionResponse(checkoutSession, promotionOptions.promotion));
   } catch (error) {
     console.error("POST /store/create-ai-token-checkout failed:", error.message);
@@ -11648,7 +11673,7 @@ app.post("/store/confirm-ai-token-checkout", async (req, res) => {
     if (session?.mode !== "payment" || !session?.metadata?.aiTokenQuantity) {
       return res.status(400).json({ error: "That checkout session is not an AI token purchase." });
     }
-    if (session?.payment_status !== "paid") {
+    if (!isCompletedOneTimeCheckout(session)) {
       return res.json({ ok: true, pending: true, paymentStatus: session?.payment_status || "pending" });
     }
 
@@ -11847,7 +11872,7 @@ async function createDiscordBotUseCheckout(req, res) {
     const customerParams = await getStripeCheckoutCustomerParams(user);
     const checkoutCents = Math.max(1, Math.round(uses / 5));
     const referralCode = normalizeReferralCode(req.body?.referralCode);
-    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, null, checkoutCents);
+    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, null, checkoutCents, customerParams.customer);
     const checkoutSession = await stripeClient.checkout.sessions.create({
       mode: "payment",
       ...customerParams,
@@ -11865,7 +11890,7 @@ async function createDiscordBotUseCheckout(req, res) {
       metadata: { appUserId: user.id, productType: "discord_bot_uses", discordBotUses: String(uses), referralCode },
     });
     await recordReferralCheckoutStarted(checkoutSession);
-    assertStripePromotionDiscount(req, checkoutSession, promotionOptions.promotion);
+    assertStripePromotionDiscount(req, checkoutSession);
     return res.json(buildCheckoutSessionResponse(checkoutSession, promotionOptions.promotion));
   } catch (error) {
     console.error("POST /store/create-discord-bot-use-checkout failed:", error.message);
@@ -11906,7 +11931,7 @@ async function getDiscordBotAnnualLaunchCoupon() {
   const configuredCouponId = String(process.env.STRIPE_DISCORD_BOT_ANNUAL_LAUNCH_COUPON_ID || "").trim();
   if (configuredCouponId) {
     const configured = await stripeClient.coupons.retrieve(configuredCouponId);
-    if (configured?.valid) return configured;
+    if (configured?.valid && configured.percent_off === 50 && configured.duration === "once") return configured;
   }
   const listed = await stripeClient.coupons.list({ limit: 100 });
   const existing = (Array.isArray(listed?.data) ? listed.data : []).find((coupon) => (
@@ -11914,7 +11939,7 @@ async function getDiscordBotAnnualLaunchCoupon() {
   ));
   if (existing) return existing;
   return stripeClient.coupons.create(
-    { percent_off: 50, duration: "once", name: "Discord Bot annual launch discount", metadata: { type: "discord_bot_annual_launch" } },
+    { percent_off: 50, duration: "once", name: "HALFOFF", metadata: { type: "discord_bot_annual_launch" } },
     { idempotencyKey: "rblxtools-discord-bot-annual-launch-coupon-v1" }
   );
 }
@@ -11933,10 +11958,15 @@ async function fulfillDiscordBotLicenseInvoice(invoice) {
   return grantDiscordBotLicense({ id: subscriptionId, metadata: details.metadata }, period.end);
 }
 
+function isCompletedOneTimeCheckout(session) {
+  return session.mode === "payment" && (session.payment_status === "paid" ||
+    (session.status === "complete" && session.payment_status === "no_payment_required" && session.amount_total === 0));
+}
+
 async function fulfillDiscordBotLicenseCheckout(session) {
-  if (session.payment_status !== "paid" || session.metadata?.productType !== "discord_bot_license") return null;
-  if (session.mode === "payment") return grantDiscordBotLicense(session);
-  if (session.mode !== "subscription" || typeof session.subscription !== "string") return null;
+  if (session.metadata?.productType !== "discord_bot_license") return null;
+  if (isCompletedOneTimeCheckout(session)) return grantDiscordBotLicense(session);
+  if (session.mode !== "subscription" || session.status !== "complete" || typeof session.subscription !== "string") return null;
   const invoices = await stripeClient.invoices.list({ subscription: session.subscription, status: "paid", limit: 10 });
   const invoice = invoices.data.find((entry) => ["subscription_create", "subscription_cycle"].includes(entry.billing_reason));
   return invoice ? fulfillDiscordBotLicenseInvoice(invoice) : null;
@@ -11959,16 +11989,23 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
     await assertDiscordBotEntitlementStoreWritable();
     const customerParams = await getStripeCheckoutCustomerParams(user);
     const metadata = { appUserId: user.id, productType: "discord_bot_license", discordBotLicensePlan: planKey, discordBotLicenseDays: String(plan.days) };
+    const productId = String(process.env.STRIPE_DISCORD_BOT_LICENSE_PRODUCT_ID || "").trim();
     const priceData = {
       currency: "usd",
       unit_amount: plan.amount,
-      product_data: { name: plan.label, description: `${plan.days}-day RBLXTools Discord Bot license` },
+      ...(productId ? { product: productId } : {
+        product_data: { name: plan.label, description: `${plan.days}-day RBLXTools Discord Bot license` },
+      }),
       ...(recurring ? { recurring: { interval: "day", interval_count: plan.days } } : {}),
     };
-    let annualDiscount = {};
-    if (planKey === "annual") {
+    const requestedCode = normalizeCouponCode(req.body?.promotionCode);
+    let promotionOptions;
+    if (planKey === "annual" && (requestedCode === "HALFOFF" || (!requestedCode && req.body?.skipAutomaticDiscount !== true))) {
       const coupon = await getDiscordBotAnnualLaunchCoupon();
-      annualDiscount = { discounts: [{ coupon: coupon.id }] };
+      promotionOptions = { discounts: [{ coupon: coupon.id }] };
+      Object.defineProperty(promotionOptions, "promotion", { value: { code: "HALFOFF" } });
+    } else {
+      promotionOptions = await getStripePromotionOptions(req, null, user, plan.amount, customerParams.customer, productId);
     }
     const checkoutSession = await stripeClient.checkout.sessions.create({
       mode: recurring ? "subscription" : "payment",
@@ -11976,11 +12013,12 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
       line_items: [{ price_data: priceData, quantity: 1 }],
       ...(recurring ? { subscription_data: { metadata } } : {}),
       ...buildCheckoutReturnOptions(req, `${getSanitizedAppBaseUrl()}/purchase-success?session_id={CHECKOUT_SESSION_ID}`, getSafeDiscordBotStoreCancelUrl()),
-      ...annualDiscount,
+      ...promotionOptions,
       client_reference_id: user.id,
       metadata,
     });
-    return res.json(buildCheckoutSessionResponse(checkoutSession, null));
+    assertStripePromotionDiscount(req, checkoutSession);
+    return res.json(buildCheckoutSessionResponse(checkoutSession, promotionOptions.promotion));
   } catch (error) {
     console.error("POST /store/create-discord-bot-license-checkout failed:", error.message);
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not create the Discord Bot license checkout." });
@@ -12036,7 +12074,7 @@ async function createDiscordBotUnlimitedCheckout(req, res) {
     const customerParams = await getStripeCheckoutCustomerParams(user);
     const unlimitedLineItem = { price: priceId, quantity: 1 };
     const referralCode = normalizeReferralCode(req.body?.referralCode);
-    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, priceId);
+    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, priceId, undefined, customerParams.customer);
     const checkoutSession = await stripeClient.checkout.sessions.create({
       mode: "subscription",
       ...customerParams,
@@ -12048,7 +12086,7 @@ async function createDiscordBotUnlimitedCheckout(req, res) {
       subscription_data: { metadata: { appUserId: user.id, discordBotUnlimited: "true", productType: "discord_bot_unlimited", billingPeriod, referralCode } },
     });
     await recordReferralCheckoutStarted(checkoutSession);
-    assertStripePromotionDiscount(req, checkoutSession, promotionOptions.promotion);
+    assertStripePromotionDiscount(req, checkoutSession);
     return res.json(buildCheckoutSessionResponse(checkoutSession, promotionOptions.promotion));
   } catch (error) {
     console.error("POST /store/create-discord-bot-unlimited-checkout failed:", error.message);
@@ -12099,7 +12137,7 @@ app.post("/auth/create-checkout-session", async (req, res) => {
     const priceId = await resolvePlusRecurringPrice(billingInterval);
     const referralCode = normalizeReferralCode(req.body?.referralCode);
 
-    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, priceId);
+    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, priceId, undefined, customerParams.customer);
     const checkoutSession = await stripeClient.checkout.sessions.create({
       mode: "subscription",
       ...customerParams,
@@ -12129,7 +12167,7 @@ app.post("/auth/create-checkout-session", async (req, res) => {
     });
 
     await recordReferralCheckoutStarted(checkoutSession);
-    assertStripePromotionDiscount(req, checkoutSession, promotionOptions.promotion);
+    assertStripePromotionDiscount(req, checkoutSession);
     return res.json(buildCheckoutSessionResponse(checkoutSession, promotionOptions.promotion));
   } catch (error) {
     console.error("POST /auth/create-checkout-session failed:", error.message);
@@ -12150,7 +12188,7 @@ app.post("/auth/create-pro-checkout-session", async (req, res) => {
     const billingInterval = normalizeBillingInterval(req.body?.billingInterval);
     const priceId = await resolveProRecurringPrice(billingInterval);
     const referralCode = normalizeReferralCode(req.body?.referralCode);
-    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, priceId);
+    const promotionOptions = await getStripeCheckoutDiscountOptions(req, user, priceId, undefined, customerParams.customer);
     const checkoutSession = await stripeClient.checkout.sessions.create({
       mode: "subscription",
       ...customerParams,
@@ -12162,7 +12200,7 @@ app.post("/auth/create-pro-checkout-session", async (req, res) => {
       subscription_data: { metadata: { appUserId: user.id, plan: "pro", billingInterval } },
     });
     await recordReferralCheckoutStarted(checkoutSession);
-    assertStripePromotionDiscount(req, checkoutSession, promotionOptions.promotion);
+    assertStripePromotionDiscount(req, checkoutSession);
     return res.json(buildCheckoutSessionResponse(checkoutSession, promotionOptions.promotion));
   } catch (error) {
     console.error("POST /auth/create-pro-checkout-session failed:", error.message);
@@ -12587,13 +12625,16 @@ app.post("/auth/billing/retention-offer/accept", async (req, res) => {
         coupon: coupon.id,
         code: `RBLXRET${randomBytes(6).toString("hex").toUpperCase()}`,
         max_redemptions: 1,
-        metadata: { appUserId: String(user.id), type: "retention_50_once" },
+        metadata: { appUserId: String(user.id), type: "retention_50_once", checkoutPriceId: priceId },
       });
       const plan = getStripeSubscriptionPlan(offer.subscription) === "pro" ? "pro" : "plus";
       const price = await stripeClient.prices.retrieve(priceId);
       const interval = String(price?.recurring?.interval || "month").toLowerCase() === "year" ? "year" : "month";
-      // Open RBLXTools' embedded checkout, not a hosted Stripe page. The private
-      // promo is account-bound server-side and only works for this recipient.
+      await recordAccountTransaction({
+        userId: user.id, category: "coupon", sourceType: "retention_offer",
+        sourceId: promotionCode.id, title: "Membership retention coupon",
+        amountDelta: 50, unit: "percent", note: `code ${promotionCode.code}`,
+      });
       return res.json({ ok: true, percentOff: 50, checkoutUrl: `/checkout?item=${plan}&billing=${interval}&promo=${encodeURIComponent(promotionCode.code)}`, requiresRejoinCheckout: true });
     }
     // Accepting the offer keeps the plan active even when the member had
