@@ -198,15 +198,35 @@ function createSupabaseCodesStore({ request, isConfigured, fallback }) {
     // New batches belong at the top. `added_at` is assigned in reverse
     // millisecond order by the posting form, preserving first-entered-first
     // within the same batch without pushing new codes to the bottom.
-    const rowsForCodes = await request(`/rest/v1/game_codes?game_id=eq.${encodeURIComponent(game.id)}&select=*&order=added_at.desc,created_at.desc`);
-    const codes = (Array.isArray(rowsForCodes) ? rowsForCodes : []).map(toCode);
-    const codeIds = codes.map((code) => code.id);
-    const voteRows = codeIds.length
-      ? await request(`/rest/v1/game_code_votes?${buildInFilter("game_code_id", codeIds)}&select=game_code_id,worked,voter_user_id`)
-      : [];
-    const expiryReportRows = codeIds.length && viewerUserId
-      ? await request(`/rest/v1/game_code_expiry_reports?${buildInFilter("game_code_id", codeIds)}&reporter_user_id=eq.${encodeURIComponent(viewerUserId)}&select=game_code_id`)
-      : [];
+    const gameFilter = "game_id=eq." + encodeURIComponent(game.id);
+    const [codeData, ratingRows, viewRows, commentData] = await Promise.all([
+      (async () => {
+        const rowsForCodes = await request(`/rest/v1/game_codes?game_id=eq.${encodeURIComponent(game.id)}&select=*&order=added_at.desc,created_at.desc`);
+        const codes = (Array.isArray(rowsForCodes) ? rowsForCodes : []).map(toCode);
+        const codeIds = codes.map((code) => code.id);
+        const [voteRows, expiryReportRows] = await Promise.all([
+          codeIds.length
+            ? request(`/rest/v1/game_code_votes?${buildInFilter("game_code_id", codeIds)}&select=game_code_id,worked,voter_user_id`)
+            : [],
+          codeIds.length && viewerUserId
+            ? request(`/rest/v1/game_code_expiry_reports?${buildInFilter("game_code_id", codeIds)}&reporter_user_id=eq.${encodeURIComponent(viewerUserId)}&select=game_code_id`)
+            : [],
+        ]);
+        return { codes, voteRows, expiryReportRows };
+      })(),
+      request("/rest/v1/game_ratings?" + gameFilter + "&select=score,voter_user_id"),
+      readAllRows("/rest/v1/game_code_page_views?" + gameFilter + "&select=id"),
+      (async () => {
+        const commentRows = await request("/rest/v1/game_code_comments?" + gameFilter + "&select=id,author_user_id,author_name,author_avatar_url,body,parent_comment_id,created_at,updated_at&order=created_at.asc&limit=400");
+        const commentIds = (Array.isArray(commentRows) ? commentRows : []).map((comment) => comment.id);
+        const commentReactionRows = commentIds.length
+          ? await request("/rest/v1/game_code_comment_reactions?" + buildInFilter("comment_id", commentIds) + "&select=comment_id,voter_user_id,reaction")
+          : [];
+        return { commentRows, commentReactionRows };
+      })(),
+    ]);
+    const { codes, voteRows, expiryReportRows } = codeData;
+    const { commentRows, commentReactionRows } = commentData;
     const voteSummary = new Map();
     (Array.isArray(voteRows) ? voteRows : []).forEach((vote) => {
       const summary = voteSummary.get(vote.game_code_id) || { successVotes: 0, failureVotes: 0 };
@@ -224,17 +244,10 @@ function createSupabaseCodesStore({ request, isConfigured, fallback }) {
       code.viewerWorked = viewerVote ? Boolean(viewerVote.worked) : null;
       code.viewerReportedExpired = viewerUserId && (Array.isArray(expiryReportRows) ? expiryReportRows : []).some((report) => String(report.game_code_id) === String(code.id));
     });
-    const ratingRows = await request(`/rest/v1/game_ratings?game_id=eq.${encodeURIComponent(game.id)}&select=score,voter_user_id`);
     const ratingCount = Array.isArray(ratingRows) ? ratingRows.length : 0;
     const ratingTotal = (Array.isArray(ratingRows) ? ratingRows : []).reduce((total, rating) => total + Number(rating.score || 0), 0);
-    const viewRows = await readAllRows(`/rest/v1/game_code_page_views?game_id=eq.${encodeURIComponent(game.id)}&select=id`);
     const guideGame = publicGame(game, codes);
     guideGame.viewCount = Array.isArray(viewRows) ? viewRows.length : 0;
-    const commentRows = await request(`/rest/v1/game_code_comments?game_id=eq.${encodeURIComponent(game.id)}&select=id,author_user_id,author_name,author_avatar_url,body,parent_comment_id,created_at,updated_at&order=created_at.asc&limit=400`);
-    const commentIds = (Array.isArray(commentRows) ? commentRows : []).map((comment) => comment.id);
-    const commentReactionRows = commentIds.length
-      ? await request(`/rest/v1/game_code_comment_reactions?${buildInFilter("comment_id", commentIds)}&select=comment_id,voter_user_id,reaction`)
-      : [];
     return {
       game: guideGame,
       workingCodes: codes.filter((code) => code.status === "working"),
@@ -493,7 +506,7 @@ function createSupabaseCodesStore({ request, isConfigured, fallback }) {
     const rows = await request("/rest/v1/game_code_comments", {
       method: "POST",
       headers: { Prefer: "return=representation" },
-      body: JSON.stringify({ game_id: gameId, author_user_id: user.id, author_name: clean(user.display_name || user.username || user.email?.split("@")[0] || "Member", 80), author_avatar_url: clean(user.avatarUrl, 500), body: message, parent_comment_id: parentId }),
+      body: JSON.stringify({ game_id: gameId, author_user_id: user.id, author_name: clean(user.display_name || user.username || user.email?.split("@")[0] || "Member", 80), author_avatar_url: clean(user.avatarUrl, 2000), body: message, parent_comment_id: parentId }),
     });
     const comment = Array.isArray(rows) ? rows[0] : {};
     return { id: comment.id, userId: comment.author_user_id, authorName: comment.author_name, avatarUrl: comment.author_avatar_url || "", body: comment.body, parentId: comment.parent_comment_id || null, createdAt: comment.created_at, updatedAt: comment.updated_at || comment.created_at, hearts: 0, xes: 0, viewerReaction: null, pinned: false };

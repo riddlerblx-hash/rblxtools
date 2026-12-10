@@ -11919,30 +11919,64 @@ app.post("/store/confirm-discord-bot-use-checkout", async (req, res) => {
 });
 
 const DISCORD_BOT_LICENSE_PLANS = {
-  weekly: { days: 7, amount: 250, label: "Weekly Discord Bot license" },
-  monthly: { days: 30, amount: 999, label: "Monthly Discord Bot license" },
-  annual: { days: 365, amount: 12000, label: "Annual Discord Bot license" },
+  week: { key: "weekly", days: 7, priceId: "price_1Ul13xGrZOEMBkuumpb4tmai" },
+  month: { key: "monthly", days: 30, priceId: "price_1Ul15kGrZOEMBkuugAY6kguf" },
+  year: { key: "annual", days: 365, priceId: "price_1Ul17MGrZOEMBkuulo7KbXpv" },
 };
 
-async function getDiscordBotAnnualLaunchCoupon() {
-  // The annual discount is public and identical for every annual license.
-  // Reuse one coupon instead of creating Stripe dashboard clutter every time
-  // a customer opens checkout.
-  const configuredCouponId = String(process.env.STRIPE_DISCORD_BOT_ANNUAL_LAUNCH_COUPON_ID || "").trim();
-  if (configuredCouponId) {
-    const configured = await stripeClient.coupons.retrieve(configuredCouponId);
-    if (configured?.valid && configured.percent_off === 50 && configured.duration === "once") return configured;
+app.get("/store/discord-bot-license-pricing", async (_req, res) => {
+  try {
+    assertStripePortalConfigured();
+    const prices = await Promise.all(Object.entries(DISCORD_BOT_LICENSE_PLANS).map(async ([term, plan]) => {
+      const price = await stripeClient.prices.retrieve(plan.priceId);
+      if (!price.active || !price.recurring || !Number.isInteger(price.unit_amount) || price.currency !== "usd") {
+        return [term, null];
+      }
+      const { interval, interval_count: count } = price.recurring;
+      const period = count === 1 ? "every " + interval : "every " + count + " " + interval + "s";
+      return [term, { unitAmount: price.unit_amount, period }];
+    }));
+    return res.json(Object.fromEntries(prices));
+  } catch (error) {
+    console.error("Could not load Discord Bot license pricing:", error.message);
+    return res.status(503).json({ error: "Bot license pricing is temporarily unavailable." });
   }
-  const listed = await stripeClient.coupons.list({ limit: 100 });
-  const existing = (Array.isArray(listed?.data) ? listed.data : []).find((coupon) => (
-    coupon?.valid && coupon?.metadata?.type === "discord_bot_annual_launch" && Number(coupon?.percent_off || 0) === 50 && coupon?.duration === "once"
-  ));
-  if (existing) return existing;
-  return stripeClient.coupons.create(
-    { percent_off: 50, duration: "once", name: "HALFOFF", metadata: { type: "discord_bot_annual_launch" } },
-    { idempotencyKey: "rblxtools-discord-bot-annual-launch-coupon-v1" }
-  );
-}
+});
+
+app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
+  try {
+    assertStripePortalConfigured();
+    if (wantsEmbeddedCheckout(req)) assertStripeEmbeddedCheckoutConfigured();
+    const user = await requireAuthenticatedUser(req);
+    const term = req.body?.billingPeriod;
+    const plan = Object.hasOwn(DISCORD_BOT_LICENSE_PLANS, term) ? DISCORD_BOT_LICENSE_PLANS[term] : null;
+    if (!plan) return res.status(400).json({ error: "Choose a weekly, monthly, or annual Discord Bot license." });
+    await assertDiscordBotEntitlementStoreWritable();
+    const customerParams = await getStripeCheckoutCustomerParams(user);
+    const promotionOptions = await getStripePromotionOptions(req, plan.priceId, user, undefined, customerParams.customer);
+    const metadata = {
+      appUserId: user.id,
+      productType: "discord_bot_license",
+      discordBotLicensePlan: plan.key,
+      discordBotLicenseDays: String(plan.days),
+    };
+    const checkoutSession = await stripeClient.checkout.sessions.create({
+      mode: "subscription",
+      ...customerParams,
+      line_items: [{ price: plan.priceId, quantity: 1 }],
+      subscription_data: { metadata },
+      ...buildCheckoutReturnOptions(req, getSanitizedAppBaseUrl() + "/purchase-success?session_id={CHECKOUT_SESSION_ID}", getSafeDiscordBotStoreCancelUrl()),
+      ...promotionOptions,
+      client_reference_id: user.id,
+      metadata,
+    });
+    assertStripePromotionDiscount(req, checkoutSession);
+    return res.json(buildCheckoutSessionResponse(checkoutSession, promotionOptions.promotion));
+  } catch (error) {
+    console.error("Could not create Discord Bot license checkout:", error.message);
+    return res.status(error.statusCode || 500).json({ error: error.message || "Could not create the Discord Bot license checkout." });
+  }
+});
 
 async function fulfillDiscordBotLicenseInvoice(invoice) {
   const details = getInvoiceSubscriptionDetails(invoice);
@@ -11971,59 +12005,6 @@ async function fulfillDiscordBotLicenseCheckout(session) {
   const invoice = invoices.data.find((entry) => ["subscription_create", "subscription_cycle"].includes(entry.billing_reason));
   return invoice ? fulfillDiscordBotLicenseInvoice(invoice) : null;
 }
-
-app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
-  try {
-    assertStripePortalConfigured();
-    if (wantsEmbeddedCheckout(req)) assertStripeEmbeddedCheckoutConfigured();
-    const user = await requireAuthenticatedUser(req);
-    const requestedPlan = String(req.body?.billingPeriod || req.body?.licensePlan || req.body?.plan || "monthly").trim().toLowerCase().replace(/[^a-z]/g, "");
-    const planKey = ({ week: "weekly", month: "monthly", year: "annual" })[requestedPlan] || requestedPlan;
-    const plan = Object.hasOwn(DISCORD_BOT_LICENSE_PLANS, planKey) ? DISCORD_BOT_LICENSE_PLANS[planKey] : null;
-    if (!plan) return res.status(400).json({ error: "Choose a weekly, monthly, or annual Discord Bot license." });
-    const purchaseType = req.body?.purchaseType ?? "one_time";
-    if (!["one_time", "recurring"].includes(purchaseType)) {
-      return res.status(400).json({ error: "Choose a one-time purchase or auto-renewal." });
-    }
-    const recurring = purchaseType === "recurring";
-    await assertDiscordBotEntitlementStoreWritable();
-    const customerParams = await getStripeCheckoutCustomerParams(user);
-    const metadata = { appUserId: user.id, productType: "discord_bot_license", discordBotLicensePlan: planKey, discordBotLicenseDays: String(plan.days) };
-    const productId = String(process.env.STRIPE_DISCORD_BOT_LICENSE_PRODUCT_ID || "").trim();
-    const priceData = {
-      currency: "usd",
-      unit_amount: plan.amount,
-      ...(productId ? { product: productId } : {
-        product_data: { name: plan.label, description: `${plan.days}-day RBLXTools Discord Bot license` },
-      }),
-      ...(recurring ? { recurring: { interval: "day", interval_count: plan.days } } : {}),
-    };
-    const requestedCode = normalizeCouponCode(req.body?.promotionCode);
-    let promotionOptions;
-    if (planKey === "annual" && (requestedCode === "HALFOFF" || (!requestedCode && req.body?.skipAutomaticDiscount !== true))) {
-      const coupon = await getDiscordBotAnnualLaunchCoupon();
-      promotionOptions = { discounts: [{ coupon: coupon.id }] };
-      Object.defineProperty(promotionOptions, "promotion", { value: { code: "HALFOFF" } });
-    } else {
-      promotionOptions = await getStripePromotionOptions(req, null, user, plan.amount, customerParams.customer, productId);
-    }
-    const checkoutSession = await stripeClient.checkout.sessions.create({
-      mode: recurring ? "subscription" : "payment",
-      ...customerParams,
-      line_items: [{ price_data: priceData, quantity: 1 }],
-      ...(recurring ? { subscription_data: { metadata } } : {}),
-      ...buildCheckoutReturnOptions(req, `${getSanitizedAppBaseUrl()}/purchase-success?session_id={CHECKOUT_SESSION_ID}`, getSafeDiscordBotStoreCancelUrl()),
-      ...promotionOptions,
-      client_reference_id: user.id,
-      metadata,
-    });
-    assertStripePromotionDiscount(req, checkoutSession);
-    return res.json(buildCheckoutSessionResponse(checkoutSession, promotionOptions.promotion));
-  } catch (error) {
-    console.error("POST /store/create-discord-bot-license-checkout failed:", error.message);
-    return res.status(error.statusCode || 500).json({ error: error.message || "Could not create the Discord Bot license checkout." });
-  }
-});
 
 app.post("/store/confirm-discord-bot-license-checkout", async (req, res) => {
   try {
@@ -14506,21 +14487,25 @@ app.get("/api/codes/:slug", async (req, res) => {
   try {
     const viewer = await getOptionalCommunityUser(req);
     const guide = await codesPlatform.getGame(req.params.slug, viewer?.id);
+    const authors = new Map();
+    function loadAuthor(id) {
+      if (!id) return Promise.resolve(null);
+      const key = String(id);
+      if (!authors.has(key)) authors.set(key, getAuthUserById(key).catch(() => null));
+      return authors.get(key);
+    }
+    const commentUsers = Promise.all((guide?.comments || []).map(async (comment) => [comment, await loadAuthor(comment?.userId)]));
     if (guide?.game?.authorUserId) {
       const communityState = readAIUGCCommunityState();
       guide.game.viewerFollowingAuthor = Boolean(viewer?.id && communityState.follows?.[String(guide.game.authorUserId)]?.[String(viewer.id)]);
-      const author = await getAuthUserById(String(guide.game.authorUserId)).catch(() => null);
+      const author = await loadAuthor(guide.game.authorUserId);
       if (author) {
         guide.game.authorName = cleanText(author.display_name || author.username || guide.game.authorName || "RBLXTools Staff", 80);
         guide.game.authorAvatarUrl = getCommunityAvatarUrl(author);
       }
     }
     if (guide?.comments && Array.isArray(guide.comments)) {
-      const commentUsers = await Promise.all(guide.comments.map(async (comment) => {
-        const author = comment?.userId ? await getAuthUserById(String(comment.userId)).catch(() => null) : null;
-        return [comment, author];
-      }));
-      commentUsers.forEach(([comment, author]) => {
+      (await commentUsers).forEach(([comment, author]) => {
         if (!comment || !author) return;
         comment.authorName = cleanText(author.display_name || author.username || comment.authorName || "Member", 80);
         comment.avatarUrl = getCommunityAvatarUrl(author) || comment.avatarUrl || "";
@@ -14616,7 +14601,8 @@ app.post("/api/codes/:slug/comments", async (req, res) => {
     const user = await requireAuthenticatedUser(req);
     const guide = await codesPlatform.getGame(req.params.slug);
     if (!guide) return res.status(404).json({ error: "Code post not found." });
-    return res.status(201).json({ ok: true, comment: await codesPlatform.addComment(guide.game.id, { ...user, avatarUrl: getCommunityAvatarUrl(user) }, req.body?.body, req.body?.parentCommentId) });
+    const comment = await codesPlatform.addComment(guide.game.id, { ...user, avatarUrl: getCommunityAvatarUrl(user) }, req.body?.body, req.body?.parentCommentId);
+    return res.status(201).json({ ok: true, comment: { ...comment, plan: getEffectiveMembership(user)?.plan || "free" } });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not post this comment." });
   }
