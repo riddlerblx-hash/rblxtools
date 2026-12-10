@@ -48,19 +48,23 @@
     .code-tabs{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:0 18px 14px;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0b1424}.code-tab{min-height:36px;border:0!important;border-radius:0;padding:0 12px;color:var(--muted);background:transparent;font:800 12px Arial}.code-tab+.code-tab{border-left:1px solid var(--line)!important}.code-tab.is-active{color:var(--text);background:linear-gradient(135deg,rgba(110,179,255,.22),rgba(110,179,255,.08));box-shadow:inset 0 -2px 0 var(--aqua)}.code-tab:hover{color:var(--text);background:rgba(255,255,255,.06)}
   </style>
   <style>
-    main.codes .rating-stars button{position:relative;display:inline-grid;place-items:center;min-width:30px;min-height:36px}
+    body main.codes .rating-stars button[data-game-rating]{position:relative;display:inline-grid;place-items:center;min-width:30px;min-height:36px;padding:0;border:0!important;border-radius:0;background:none!important;box-shadow:none!important;text-shadow:none!important;appearance:none}
     main.codes .rating-stars button:focus-visible{outline:2px solid var(--aqua)!important;outline-offset:2px;border-radius:4px}
-    .rating-outline{color:#a78227}
-    .rating-fill{position:absolute;inset:0;display:grid;place-items:center;color:var(--gold);opacity:0;transform:scale(.65);transition:opacity .16s ease,transform .2s ease}
+    .rating-stars .rating-outline{display:block;color:#ffd34d;font:24px/1 Arial,sans-serif}
+    .rating-fill{position:absolute;inset:0;display:grid;place-items:center;color:#ffd34d;font:24px/1 Arial,sans-serif;opacity:0;transform:scale(.65);transition:opacity .16s ease,transform .2s ease}
+    .rating-stars .is-lit .rating-outline{visibility:hidden}
     .rating-stars .is-lit .rating-fill{opacity:1;transform:scale(1);text-shadow:0 0 12px rgba(255,211,77,.55)}
     @media(prefers-reduced-motion:reduce){.rating-stars button,.rating-fill{transition:none}}
     main.codes{--code-rate-accent:var(--aqua);--code-rate-fill:var(--code-rate-accent)}
+    body main.codes :is(.directory-success b,.post-success-rate,.rate b){color:var(--code-rate-accent)!important}
+    body main.codes .post-success-rate.is-empty{color:var(--muted)!important}
+    body main.codes .directory-success em{background:var(--code-rate-fill)!important}
     html[data-rblx-theme]:not([data-rblx-theme="original"]) main.codes{--code-rate-accent:var(--rblx-theme-accent-2,var(--aqua));--code-rate-fill:linear-gradient(90deg,var(--rblx-theme-accent,var(--aqua)),var(--code-rate-accent))}
     .directory-success{display:grid;grid-template-columns:1fr auto;gap:3px 7px;margin-top:9px;color:var(--muted);font-size:9px;font-weight:800}.directory-success b{color:var(--code-rate-accent);font-size:9px}.directory-success i{grid-column:1/-1;display:block;height:3px;overflow:hidden;border-radius:999px;background:rgba(138,157,190,.25)}.directory-success em{display:block;height:100%;border-radius:inherit;background:var(--code-rate-fill)}</style>
 </head>
 <body>
   <main class="codes"><section class="hero"><h1>Roblox <b>game codes</b><br>worth checking.</h1><div class="search"><span class="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="Search for Roblox codes"></div><p class="game-request">Request a game? <a href="/community">Submit it here</a></p></section><section><div class="section-head"><h2>Latest code posts</h2><p>Open a code post for verified updates.</p></div><div class="filters" id="filters"></div><div class="grid" id="grid"></div><div class="empty" id="empty">No code post matches that search yet. Try another game name.</div></section><section class="guide" id="guide"></section><section class="saved"><h2>My saved codes</h2><p>Private to this browser. RBLXTools never uploads this list.</p><div class="saved-form"><input id="savedGame" placeholder="Game name"><input id="savedCode" placeholder="Code"><button class="button" id="save">Save code</button></div><div class="saved-list" id="savedList"></div></section><p class="note">Codes, rewards, and expiry dates are controlled by each game’s developer. RBLXTools is not affiliated with Roblox or individual Roblox experiences.</p></main>
-  <script defer src="/global-shell.js?v=20261108-catalog-links-1"></script>
+  <script defer src="/global-shell.js?v=20261210-codes-ui"></script>
   <script>
   (function () {
     var root = document.querySelector("main.codes");
@@ -109,20 +113,68 @@
       section._codeRecommendationTimer = window.setInterval(function () { move(1); }, 15000);
       section.onclick = function (event) {
         var previous = event.target.closest('[data-code-carousel-prev]'), next = event.target.closest('[data-code-carousel-next]');
-        if (previous || next) { event.preventDefault(); move(previous ? -1 : 1); return; }
-        var link = event.target.closest('a.code-recommendation-card');
-        if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault(); event.stopPropagation();
-        var nextSlug = decodeURIComponent((link.getAttribute('href') || '').split('/').pop() || '');
-        if (!nextSlug) return;
-        history.pushState({}, '', '/codes/' + encodeURIComponent(nextSlug));
-        renderGuide(nextSlug).catch(function () { location.href = '/codes/' + encodeURIComponent(nextSlug); });
+        if (previous || next) { event.preventDefault(); move(previous ? -1 : 1); }
       };
     }
     var loginHint = "Sign in to submit a code or vote on whether one worked.";
     var browserViewerKey = function () { var key = "rblxtools_code_post_viewer"; var value = localStorage.getItem(key); if (!/^[0-9a-f-]{36}$/i.test(value || "")) { value = crypto.randomUUID(); localStorage.setItem(key, value); } return value; };
     var openCodeMenu = null;
     var guideCache = Object.create(null);
+    var guideRequests = Object.create(null);
+    var codesNavigation = 0;
+
+    function loadGuide(slug) {
+      if (guideCache[slug]) return Promise.resolve(guideCache[slug]);
+      if (!guideRequests[slug]) {
+        guideRequests[slug] = request(api + "/" + encodeURIComponent(slug)).then(function (guide) {
+          guideCache[slug] = guide;
+          return guide;
+        }).finally(function () { delete guideRequests[slug]; });
+      }
+      return guideRequests[slug];
+    }
+
+    function codePostSlug(path) {
+      var match = path.match(/^\/codes\/([^/]+)\/?$/);
+      return match ? decodeURIComponent(match[1]) : "";
+    }
+
+    async function navigateCodes(slug) {
+      var navigation = ++codesNavigation;
+      (root._codeDirectoryTimers || []).forEach(function (timer) { window.clearInterval(timer); });
+      root._codeDirectoryTimers = [];
+      if (root._codeRecommendationsTimer) { window.clearInterval(root._codeRecommendationsTimer); root._codeRecommendationsTimer = 0; }
+      if (slug && !guideCache[slug]) {
+        root.innerHTML = '<section class="codes-loading" role="status"><strong>Loading code post…</strong></section>';
+        window.scrollTo(0, 0);
+      }
+      try {
+        if (slug) await loadGuide(slug);
+        if (navigation !== codesNavigation) return;
+        if (slug) {
+          await renderGuide(slug);
+          window.scrollTo(0, 0);
+        } else {
+          await renderDirectory();
+        }
+      } catch (error) {
+        if (navigation !== codesNavigation) return;
+        root.innerHTML = '<section class="codes-loading"><div><strong>' + esc(error.message) + '</strong><p><a href="/codes">All code posts</a></p></div></section>';
+      }
+    }
+
+    root.addEventListener("click", function (event) {
+      var link = event.target.closest("a[href]");
+      if (!link || event.defaultPrevented || event.button !== 0 || link.target || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      var url = new URL(link.href);
+      if (url.origin !== location.origin || url.search || url.hash) return;
+      var slug = codePostSlug(url.pathname);
+      if (!slug && url.pathname !== "/codes") return;
+      event.preventDefault();
+      if (location.pathname !== url.pathname) history.pushState({}, "", url.pathname);
+      void navigateCodes(slug);
+    });
+    window.addEventListener("popstate", function () { void navigateCodes(codePostSlug(location.pathname)); });
     var liveCodeSocket = null;
     var liveRefreshTimer = 0;
     var directorySnapshot = "";
@@ -239,11 +291,13 @@
       directoryPage = Math.max(1, Number(requestedPage || directoryPage) || 1);
       var isMobileDirectory = window.matchMedia && window.matchMedia('(max-width:820px)').matches;
       var directoryPageSize = isMobileDirectory ? mobileDirectoryPageSize : desktopDirectoryPageSize;
+      var navigation = codesNavigation;
       var results = await Promise.all([
         request(api + "?limit=" + directoryPageSize + "&page=" + directoryPage),
         request(api + "/rankings?period=popular&limit=8").catch(function () { return { games: [] }; }),
         sessionReady
       ]);
+      if (navigation !== codesNavigation) return;
       var payload = results[0], games = payload.games || [], totalGames = Number(payload.total || games.length);
       var popular = (results[1].games || []).slice(0, 8);
       var recommendationGames = Array.from(new Map(games.concat(popular).map(function (game) { return [game.slug, game]; })).values());
@@ -358,21 +412,6 @@
       else removeCodePostAds(root);
       var rewardsLink = root.querySelector('.game-request a[href="/rewards.html"]');
       if (rewardsLink) rewardsLink.remove();
-      grid.addEventListener("pointerover", function (event) {
-        var link = event.target.closest("a.game");
-        if (!link) return;
-        var slug = decodeURIComponent((link.getAttribute("href") || "").split("/").pop() || "");
-        if (slug && !guideCache[slug]) request(api + "/" + encodeURIComponent(slug)).then(function (guide) { guideCache[slug] = guide; }).catch(function () {});
-      });
-      grid.addEventListener("click", function (event) {
-        var link = event.target.closest("a.game");
-        if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        var slug = decodeURIComponent((link.getAttribute("href") || "").split("/").pop() || "");
-        if (!slug) return;
-        history.pushState({}, "", "/codes/" + encodeURIComponent(slug));
-        renderGuide(slug).catch(function () { renderDirectory(); });
-      });
       root.querySelector("[data-request-game]").onclick = function () {
         if (!session.authenticated) {
           var message = "Log in or sign up to request a game.";
@@ -540,7 +579,7 @@
     async function renderGuide(slug) {
       if (root._codeDirectoryRecommendationTimer) { window.clearInterval(root._codeDirectoryRecommendationTimer); root._codeDirectoryRecommendationTimer = 0; }
       if (root._codeRecommendationsTimer) { window.clearInterval(root._codeRecommendationsTimer); root._codeRecommendationsTimer = 0; }
-      var guide = guideCache[slug] || await request(api + "/" + encodeURIComponent(slug));
+      var guide = guideCache[slug] || await loadGuide(slug);
       guideCache[slug] = guide;
       var game = guide.game;
       var codeTabStorageKey = "rblxtools_code_tab_" + String(game.slug || slug);
@@ -629,6 +668,7 @@
          var section = root.querySelector('#codeRecommendations');
          if (!section) return;
          request(api + '?limit=24&page=1').then(function (payload) {
+           if (!section.isConnected) return;
            var pool = (payload.games || []).filter(function (entry) { return String(entry.slug || '') !== String(game.slug || ''); });
            if (!pool.length) { section.remove(); return; }
            mountCodeRecommendationCarousel(section, pool);
@@ -891,7 +931,7 @@
       var match = location.pathname.match(/^\/codes\/([^/]+)$/);
       if (match) {
         var slug = decodeURIComponent(match[1]);
-        return Promise.all([request(api + "/" + encodeURIComponent(slug)), sessionReady]).then(function (results) {
+        return Promise.all([loadGuide(slug), sessionReady]).then(function (results) {
           guideCache[slug] = results[0];
           return renderGuide(slug);
         }).catch(function () { return renderDirectory(undefined, sessionReady); });

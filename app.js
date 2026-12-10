@@ -15045,8 +15045,7 @@ function getPublicRequestOrigin(req) {
   return `${protocol}://${host}`;
 }
 
-function renderCodeGuideSharePage(req, guide) {
-  const game = guide.game || {};
+function renderCodeGuideSharePage(req, game) {
   const origin = getPublicRequestOrigin(req);
   const gameName = cleanText(game.name || "Roblox Game", 140);
   const title = `${gameName} Codes (${new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(new Date())}) | RBLXTools`;
@@ -15063,11 +15062,11 @@ function renderCodeGuideSharePage(req, guide) {
 }
 
 app.get("/codes/:slug", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
-    const guide = await codesPlatform.getGame(req.params.slug);
-    if (!guide) return res.status(404).sendFile(path.join(STATIC_ROOT, "game-codes.html"));
-    res.setHeader("Cache-Control", "no-store");
-    return res.type("html").send(renderCodeGuideSharePage(req, guide));
+    const game = await codesPlatform.getGameSummary(req.params.slug);
+    if (!game) return res.status(404).sendFile(path.join(STATIC_ROOT, "game-codes.html"));
+    return res.type("html").send(renderCodeGuideSharePage(req, game));
   } catch (_error) {
     return res.status(500).sendFile(path.join(STATIC_ROOT, "game-codes.html"));
   }

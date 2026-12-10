@@ -191,10 +191,14 @@ function createSupabaseCodesStore({ request, isConfigured, fallback }) {
     };
   }
 
-  async function getFromDatabase(slug, viewerUserId = "") {
+  async function getPublishedGame(slug) {
     const rows = await request(`/rest/v1/games?slug=eq.${encodeURIComponent(slugify(slug))}&codes_enabled=is.true&select=*&limit=1`);
-    if (!Array.isArray(rows) || !rows[0]) return null;
-    const game = toGame(rows[0]);
+    return Array.isArray(rows) && rows[0] ? toGame(rows[0]) : null;
+  }
+
+  async function getFromDatabase(slug, viewerUserId = "") {
+    const game = await getPublishedGame(slug);
+    if (!game) return null;
     // New batches belong at the top. `added_at` is assigned in reverse
     // millisecond order by the posting form, preserving first-entered-first
     // within the same batch without pushing new codes to the bottom.
@@ -624,6 +628,12 @@ function createSupabaseCodesStore({ request, isConfigured, fallback }) {
     provider: fallback.provider,
     list(input) { return useDatabase(() => listFromDatabase(input), () => fallback.list(input)); },
     listRanked(input) { return useDatabase(() => listRankedFromDatabase(input), () => ({ games: [], period: input?.period || "popular", provider: providerInfo() })); },
+    getGameSummary(slug) {
+      return useDatabase(async () => {
+        const game = await getPublishedGame(slug);
+        return game ? publicGame(game, []) : null;
+      }, () => fallback.getGame(slug)?.game || null);
+    },
     getGame(slug, viewerUserId) { return useDatabase(() => getFromDatabase(slug, viewerUserId), () => fallback.getGame(slug)); },
     upsertGame(input) { return useDatabase(() => upsertGame(input), () => fallback.upsertGame(input)); },
     deleteGame(slug) { return useDatabase(() => deleteGame(slug), () => fallback.deleteGame(slug)); },

@@ -44,7 +44,7 @@
     if(adminPreview&&previewCatalog[qs.get('preview_product')])item=qs.get('preview_product');
     try{var previous=new URL(document.referrer||'',location.origin);if(previous.origin===location.origin&&!/^\/(?:checkout|purchase-success)(?:\/|$)/.test(previous.pathname))sessionStorage.setItem('rblxtools_checkout_return_to',previous.href)}catch(_){}
     var config={plus:{name:'Plus membership',detail:(billing==='year'?'Yearly':'Monthly')+' subscription',icon:'PLUS',endpoint:'/auth/create-checkout-session',body:{billingInterval:billing}},pro:{name:'Pro membership',detail:(billing==='year'?'Yearly':'Monthly')+' subscription',icon:'PRO',endpoint:'/auth/create-pro-checkout-session',body:{billingInterval:billing}},tokens:{name:'AI Generation Tokens',detail:'One-time token purchase',icon:'AI',endpoint:'/store/create-ai-token-checkout',body:{packageKey:key}},'discord-license':{name:'Discord Bot License',detail:'Auto-renewing subscription',icon:'BOT',endpoint:'/store/create-discord-bot-license-checkout',body:{billingPeriod:billing}}}[item];
-    var mount=document.getElementById('checkoutMount'),promoForm=document.getElementById('promoForm'),promoStatus=document.getElementById('promoStatus'),affiliateNotice=document.getElementById('affiliateNotice'),affiliateDialog=document.getElementById('affiliateDialog'),affiliateInfo=null,baseCents=0,embedded=null,xpMultiplier=1,appliedCode='',requestedCode='',skipAutomatic=false,updatingPromotion=false,savedCouponsSession='';
+    var mount=document.getElementById('checkoutMount'),promoForm=document.getElementById('promoForm'),promoStatus=document.getElementById('promoStatus'),affiliateNotice=document.getElementById('affiliateNotice'),affiliateDialog=document.getElementById('affiliateDialog'),affiliateInfo=null,baseCents=0,embedded=null,embeddedPayload=null,xpMultiplier=1,appliedCode='',requestedCode='',skipAutomatic=false,updatingPromotion=false,savedCouponsSession='';
     var money=function(c){return new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((Number(c)||0)/100)},setText=function(id,value){document.getElementById(id).textContent=value};
     function fail(message){mount.innerHTML='<div class="error">'+String(message||'Checkout could not be opened. Please return to the store and try again.').replace(/[<>&]/g,function(c){return({'<':'&lt;','>':'&gt;','&':'&amp;'})[c]})+'</div>'}function token(){try{return localStorage.getItem('rblxtools_auth_token')||''}catch(_){return ''}}
     function setPurchaseXp(cents){var earned=Math.max(0,Math.floor((Number(cents)||0)/100*50)),boosted=Math.round(earned*xpMultiplier),amount=xpMultiplier>1?'<s style="margin-right:5px;color:#ff747d;text-decoration-color:#ff3f50">'+earned.toLocaleString()+' XP</s> <strong>'+boosted.toLocaleString()+' XP</strong>': '<strong>'+earned.toLocaleString()+' XP</strong>';document.getElementById('purchaseXp').innerHTML='Earn '+amount+' with this purchase'}function setSummary(name,detail,cents,back){baseCents=Number.isFinite(cents)?cents:0;setText('itemName',name);setText('itemDetail',detail);setText('productIcon',(config&&config.icon)||'R$');var price=Number.isFinite(cents)?money(cents):'Secure payment';setText('itemPrice',price);setText('totalPrice',price);setText('summaryPrice',price);setPurchaseXp(baseCents);document.getElementById('backLink').href=back||'./subscriptions'}
@@ -108,6 +108,14 @@
         section.hidden=false;
       }
     }
+    async function mountEmbeddedCheckout(payload){
+      var checkout=await window.Stripe(payload.publishableKey).initEmbeddedCheckout({fetchClientSecret:function(){return Promise.resolve(payload.clientSecret)}});
+      try{
+        mount.innerHTML='';
+        checkout.mount('#checkoutMount');
+        embedded=checkout;
+      }catch(error){checkout.destroy();throw error}
+    }
     async function openStripeCheckout(promotionCode, suppressAutomatic){
       var headers={'Content-Type':'application/json'},t=token();
       if(t)headers.Authorization='Bearer '+t;
@@ -119,11 +127,19 @@
       if(promotionCode&&(!payload.appliedPromotion||payload.appliedPromotion.code.toUpperCase()!==promotionCode.toUpperCase())){
         throw Error('This promotion code cannot be used with this purchase.');
       }
-      var next=await window.Stripe(payload.publishableKey).initEmbeddedCheckout({fetchClientSecret:function(){return Promise.resolve(payload.clientSecret)}});
-      if(embedded)embedded.destroy();
-      embedded=next;
-      mount.innerHTML='';
-      embedded.mount('#checkoutMount');
+      var previousPayload=embeddedPayload;
+      if(embedded){embedded.destroy();embedded=null}
+      mount.innerHTML='<div class="loading">Updating checkout…</div>';
+      try{
+        await mountEmbeddedCheckout(payload);
+      }catch(error){
+        if(previousPayload){
+          try{await mountEmbeddedCheckout(previousPayload)}
+          catch(_){embeddedPayload=null;fail('Checkout could not be restored. Reload this page to try again.')}
+        }
+        throw error;
+      }
+      embeddedPayload=payload;
       requestedCode=promotionCode||'';
       skipAutomatic=!!suppressAutomatic;
       syncTotals(payload);
