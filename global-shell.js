@@ -5578,308 +5578,104 @@
     document.head.appendChild(link);
   }
 
-  function initPersistentPageNavigation() {
+  function initStorePageNavigation() {
     var host = document.getElementById("rblxShellPage");
-    if (!host) return;
+    if (!host || !host.querySelector("main[data-rblx-store-page]")) return;
 
-    var pagePaths = new Set([
-      "/", "/index", "/about-us", "/account-settings", "/payments-billing", "/promotions",
-      "/affiliate-marketing", "/quests-levels", "/rake-back", "/my-transactions", "/bot-dashboard",
-      "/ai-clothing-studio", "/ai-media", "/ai-thumbnail-studio", "/ai-tokens", "/ai-ugc-studio",
-      "/animation-spoofer", "/audio-downloader", "/codes", "/community", "/discord-bot",
-      "/game-codes", "/game-launcher", "/leaderboards", "/media-downloader", "/members",
-      "/privacy-policy", "/rewards", "/robux-calculator", "/site-settings", "/subscriptions",
-      "/template-background-changer", "/template-downloader", "/terms-and-conditions",
-      "/thumbnail-ai", "/ugc-ai", "/ugc-downloader", "/wheel-of-fortune"
-    ]);
-    var initial = new URL(location.href);
-    var active = null;
-    var pending = null;
-    var originalTitle = document.title;
-    var style = document.createElement("style");
-    style.textContent = [
-      "#rblxShellPage[data-rblx-frame-active] > [data-rblx-original-page] { display:none!important; }",
-      "#rblxShellPage:has(> .rblx-route-frame) { position:relative; }",
-      ".rblx-route-frame { display:block;width:100%;height:calc(100dvh - var(--rblx-route-top, 0px));min-height:300px;border:0;background:transparent; }",
-      "#rblxShellPage > .rblx-route-frame { animation:none!important;will-change:auto; } #rblxShellPage > .rblx-route-frame[data-rblx-frame-pending] { position:absolute!important;inset:0;opacity:0;pointer-events:none; }",
-    ].join("\n");
-    document.head.appendChild(style);
+    var supported = new Set(["discord-bot", "ai-tokens"]);
+    var routes = new Map();
+    var navigation = 0;
+    var releaseLoader;
+    var initialClasses = ["rblx-token-store-page"];
 
-    function pageKey(url) {
-      if (url.origin !== location.origin) return "";
-      var path = url.pathname.replace(/\.html$/, "").replace(/\/+$/, "") || "/";
-      if (path === "/index") return "/";
-      if (path === "/game-codes") return "/codes";
-      if (path === "/account" || path === "/account-overview") return "/account-settings";
-      return path;
+    function routeFor(url) {
+      if (url.origin !== location.origin || url.search || url.hash) return "";
+      var name = url.pathname.replace(/^\/+|\/+$/g, "").replace(/\.html$/, "");
+      return supported.has(name) ? name : "";
     }
 
-    function supported(url) {
-      var path = pageKey(url);
-      return pagePaths.has(path) || /^\/(?:codes|members)\/[A-Za-z0-9_-]+$/.test(path);
-    }
-
-    function setActiveLink(url) {
-      var selected = pageKey(url);
-      document.querySelectorAll(".rblx-shell-nav-link[href], .rblx-header-nav a[href]").forEach(function (link) {
-        var onPage = pageKey(new URL(link.href)) === selected;
-        if (link.classList.contains("rblx-shell-nav-link")) link.classList.toggle("is-active", onPage);
-        if (onPage) link.setAttribute("aria-current", "page");
-        else if (link.getAttribute("aria-current") === "page") link.removeAttribute("aria-current");
+    function mountScript(route) {
+      if (window.RBLXToolsStorePages?.[route]) return Promise.resolve();
+      return new Promise(function (resolve, reject) {
+        var script = document.createElement("script");
+        script.src = "/" + route + "-page.js";
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
       });
     }
 
-    function cancelPending() {
-      if (!pending) return;
-      var request = pending;
-      pending = null;
-      clearTimeout(request.deadline);
-      request.frame.remove();
-      request.finish?.();
+    function prepare(route) {
+      if (routes.has(route)) return routes.get(route);
+      var task = Promise.all([fetch("/" + route, { credentials:"same-origin" }), mountScript(route)]).then(async function (results) {
+        if (!results[0].ok || results[0].redirected) throw Error("Store page unavailable.");
+        var page = new DOMParser().parseFromString(await results[0].text(), "text/html");
+        var main = page.querySelector("main[data-rblx-store-page]");
+        if (main?.dataset.rblxStorePage !== route || !window.RBLXToolsStorePages?.[route]) throw Error("Store page unavailable.");
+        return {
+          main: main, title: page.title,
+          styles: Array.from(page.querySelectorAll("style[data-rblx-store-style]"), function (style) { return style.textContent; }),
+          classes: initialClasses.filter(function (name) { return page.body.classList.contains(name); }),
+        };
+      }).catch(function (error) { routes.delete(route); throw error; });
+      routes.set(route, task);
+      return task;
     }
 
-    function restoreOriginal(url, push) {
-      cancelPending();
-      active?.remove();
-      active = null;
-      host.removeAttribute("data-rblx-frame-active");
-      document.title = originalTitle;
-      if (push) history.pushState({ rblxShellPage:true }, "", url.href);
-      setActiveLink(url);
-      closeMobilePanels();
-      window.scrollTo(0, 0);
-    }
-
-    function navigate(url, push = true) {
-      url = new URL(url, location.href);
-      if (!supported(url)) return false;
-      if (push && pageKey(url) === pageKey(new URL(location.href)) && url.search === location.search) return false;
-      if (pageKey(url) === pageKey(initial) && url.search === initial.search && url.hash === initial.hash) {
-        restoreOriginal(url, push);
-        return true;
-      }
-      cancelPending();
-      Array.from(host.children).forEach(function (child) {
-        if (!child.hasAttribute("data-rblx-content-frame")) child.setAttribute("data-rblx-original-page", "");
-      });
-      var frame = document.createElement("iframe");
-      frame.className = "rblx-route-frame";
-      frame.title = "Page content";
-      frame.setAttribute("scrolling", "no");
-      frame.setAttribute("data-rblx-content-frame", "");
-      frame.setAttribute("data-rblx-frame-pending", "");
-      frame.setAttribute("aria-hidden", "true");
-      frame.tabIndex = -1;
-      frame.style.setProperty("--rblx-route-top", Math.max(0, document.querySelector(".rblx-shell-header")?.getBoundingClientRect().bottom || 0) + "px");
-      var request = { frame:frame, url:url, push:push };
-      pending = request;
-      var ready = new Promise(function (resolve) { request.finish = resolve; });
-      if (window.RBLXToolsPageReady) window.RBLXToolsPageReady.until(ready);
-      else (window.RBLXToolsPendingPages ||= []).push(ready);
-      request.deadline = setTimeout(function () {
-        if (pending !== request) return;
-        cancelPending();
-        location.assign(url.href);
-      }, 12000);
-      frame.addEventListener("load", function () {
-        if (pending?.frame !== frame && active !== frame) return;
-        try {
-          var loaded = new URL(frame.contentWindow.location.href);
-          if (loaded.protocol.startsWith("http") && !supported(loaded)) {
-            cancelPending();
-            location.assign(loaded.href);
-          }
-        } catch (_error) {}
-      });
-      frame.src = url.href;
-      host.appendChild(frame);
-      closeMobilePanels();
-      return true;
-    }
-
-    window.RBLXToolsShellNavigation = {
-      navigate:navigate,
-      hasFrame:() => Boolean(active || pending),
-      resize(frame, height) {
-        if (frame !== active && frame !== pending?.frame) return;
-        if (!Number.isFinite(height) || height <= 0) return;
-        var cssHeight = Math.ceil(height) + "px";
-        if (frame.style.height !== cssHeight) frame.style.height = cssHeight;
-      },
-      ready(frame, href, title) {
-        if (!pending || pending.frame !== frame) {
-          if (active === frame) this.changed(frame, href, title, false);
-          return;
-        }
-        var request = pending;
-        var destination = new URL(href, request.url.href);
-        if (!supported(destination)) return;
-        pending = null;
-        clearTimeout(request.deadline);
-        active?.remove();
-        active = frame;
-        host.setAttribute("data-rblx-frame-active", "");
-        frame.removeAttribute("data-rblx-frame-pending");
-        frame.removeAttribute("aria-hidden");
-        frame.removeAttribute("tabindex");
-        frame.title = title || "Page content";
-        document.title = title || originalTitle;
-        if (request.push) history.pushState({ rblxShellPage:true }, "", destination.href);
-        else if (destination.href !== location.href) history.replaceState({ rblxShellPage:true }, "", destination.href);
-        setActiveLink(destination);
-        window.scrollTo(0, 0);
-        request.finish();
-      },
-      changed(frame, href, title, push) {
-        if (active !== frame) return;
-        var destination = new URL(href, location.href);
-        if (!supported(destination)) return;
-        if (destination.href !== location.href) {
-          history[push ? "pushState" : "replaceState"]({ rblxShellPage:true }, "", destination.href);
-        }
-        if (title) document.title = title;
-        setActiveLink(destination);
-      },
-    };
-
-    document.addEventListener("click", function (event) {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      var link = event.target?.closest("a[href]");
-      if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
-      if (navigate(link.href)) event.preventDefault();
-    });
-
-    window.addEventListener("popstate", function (event) {
-      if (!active && !pending && !event.state?.rblxShellPage) return;
-      var destination = new URL(location.href);
+    async function navigate(url, route, push) {
+      var ticket = ++navigation;
+      releaseLoader?.();
+      var finish = window.RBLXToolsPageReady?.hold();
+      releaseLoader = finish;
       try {
-        if (!pending && active?.contentWindow.location.href === destination.href) return;
-      } catch (_error) {}
-      if (!navigate(destination, false)) location.reload();
-    });
-
-    window.addEventListener("resize", function () {
-      var headerBottom = Math.max(0, document.querySelector(".rblx-shell-header")?.getBoundingClientRect().bottom || 0);
-      [active, pending?.frame].forEach(function (frame) {
-        frame?.style.setProperty("--rblx-route-top", headerBottom + "px");
-      });
-    });
-  }
-
-  function getContentFrame() {
-    try {
-      var frame = window.frameElement;
-      return frame?.hasAttribute("data-rblx-content-frame") && window.parent.RBLXToolsShellNavigation ? frame : null;
-    } catch (_error) { return null; }
-  }
-
-  function initContentFrame(frame) {
-    var parent = window.parent;
-    var router = parent.RBLXToolsShellNavigation;
-    var userState = parent.__rblxShellState;
-    shellState.currentUser = userState?.currentUser || getImmediateUserState();
-    shellState.isAdmin = Boolean(userState?.isAdmin);
-
-    var host = document.createElement("div");
-    host.id = "rblxShellPage";
-    host.className = "rblx-shell-page";
-    Array.from(document.body.childNodes).forEach(function (node) {
-      if (node.nodeType === 1 && (node.tagName === "SCRIPT" || node.hasAttribute("data-rblx-shell-overlay"))) return;
-      host.appendChild(node);
-    });
-    document.body.prepend(host);
-    document.documentElement.setAttribute("data-rblx-framed-page", "");
-    document.body.classList.add("rblx-shell-ready");
-    var style = document.createElement("style");
-    style.textContent = [
-      "html[data-rblx-framed-page],html[data-rblx-framed-page] body{background:transparent!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important}",
-      "html[data-rblx-framed-page] #rblxShellPage{display:flow-root;margin:0!important;min-width:0;max-width:none!important}",
-      "html[data-rblx-framed-page] #rblxShellPage,html[data-rblx-framed-page] #rblxShellPage *{font-family:var(--shell-font,Arial,Helvetica,sans-serif)!important}",
-      "html[data-rblx-framed-page] #rblxShellPage > *{animation:none!important;will-change:auto!important}",
-      "html[data-rblx-framed-page] #rblxShellPage :is(.page,.subscriptions-main,.screen,.workspace,.ugc-studio,.ugc-layout,.ugc-workspace){min-height:var(--rblx-frame-viewport,0px)!important}",
-      "html[data-rblx-framed-page] :is(.acct-modal,.code-submission-modal,.wheel-all-rewards-overlay){bottom:auto!important;top:var(--rblx-frame-scroll-offset,0px)!important;height:var(--rblx-frame-viewport,100vh)!important}",
-    ].join("\n");
-    document.head.appendChild(style);
-
-    if (parent.RBLXToolsAuthModal) window.RBLXToolsAuthModal = parent.RBLXToolsAuthModal;
-    if (parent.RBLXToolsAuth?.open) window.RBLXToolsAuth.open = parent.RBLXToolsAuth.open;
-    var applyTheme = window.RBLXToolsTheme.apply;
-    window.RBLXToolsTheme.apply = function (theme, options) {
-      var result = applyTheme(theme, options);
-      parent.RBLXToolsTheme?.apply(theme, options);
-      return result;
-    };
-    promotePageOverlays(host);
-    removePageFaqs(host);
-    initFaqAccordions();
-    initSharedToolStyles();
-    initMembershipPromoRotation();
-    initInstantInfoTooltips();
-    initProfileOverlay();
-    initFastImageLoading();
-    initAnimationMembershipGate();
-    initLoginRequiredNavigation();
-    initSharedToolBannerAd();
-    initSharedToolHeaderBannerAd();
-    initSharedToolShowcase();
-    initSharedToolActivityFeed();
-    initSharedToolStats();
+        var page = await prepare(route);
+        if (ticket !== navigation) return;
+        var previous = host.querySelector("main[data-rblx-store-page]");
+        previous?.rblxStoreController?.abort();
+        document.querySelectorAll("style[data-rblx-store-style]").forEach(function (style) { style.remove(); });
+        page.styles.forEach(function (css) {
+          var style = document.createElement("style");
+          style.setAttribute("data-rblx-store-style", "");
+          style.textContent = css;
+          document.head.appendChild(style);
+        });
+        initialClasses.forEach(function (name) { document.body.classList.toggle(name, page.classes.includes(name)); });
+        var content = document.importNode(page.main, true);
+        host.replaceChildren(content);
+        document.title = page.title;
+        if (push) history.pushState({ rblxStorePage:route }, "", url.href);
+        document.querySelectorAll(".rblx-shell-nav-link[href]").forEach(function (link) {
+          link.classList.toggle("is-active", routeFor(new URL(link.href)) === route);
+        });
+        closeMobilePanels();
+        window.scrollTo(0, 0);
+        var controller = new AbortController();
+        content.dataset.rblxStoreMounted = "true";
+        content.rblxStoreController = controller;
+        await window.RBLXToolsStorePages[route](content, controller.signal);
+      } catch (_error) {
+        if (ticket === navigation) location.assign(url.href);
+      } finally {
+        finish?.();
+        if (releaseLoader === finish) releaseLoader = null;
+      }
+    }
 
     document.addEventListener("click", function (event) {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       var link = event.target?.closest("a[href]");
       if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
       var url = new URL(link.href);
-      if (!/^https?:$/.test(url.protocol) || (url.origin === location.origin && url.pathname === location.pathname && url.search === location.search)) return;
+      var route = routeFor(url);
+      if (!route || url.pathname === location.pathname) return;
       event.preventDefault();
-      if (!router.navigate(url.href)) parent.location.assign(url.href);
+      void navigate(url, route, true);
     });
-
-    var replaceFrameState = history.replaceState.bind(history);
-    ["pushState", "replaceState"].forEach(function (method) {
-      history[method] = function (state, title, url) {
-        replaceFrameState(state, title, url);
-        router.changed(frame, location.href, document.title, method === "pushState");
-      };
+    window.addEventListener("popstate", function () {
+      var url = new URL(location.href);
+      var route = routeFor(url);
+      if (route && host.querySelector("main[data-rblx-store-page]")?.dataset.rblxStorePage !== route) void navigate(url, route, false);
     });
-
-    function updateViewport() {
-      var top = Math.max(0, parent.document.querySelector(".rblx-shell-header")?.getBoundingClientRect().bottom || 0);
-      document.documentElement.style.setProperty("--rblx-frame-viewport", Math.max(280, parent.innerHeight - top) + "px");
-      document.documentElement.style.setProperty("--rblx-frame-scroll-offset", Math.max(0, top - frame.getBoundingClientRect().top) + "px");
-    }
-    var frameReady = false;
-    var measureFrameId = 0;
-    function measureFrame() {
-      if (!frameReady || measureFrameId) return;
-      measureFrameId = requestAnimationFrame(function () {
-        measureFrameId = 0;
-        router.resize(frame, Math.max(host.scrollHeight, host.getBoundingClientRect().bottom));
-      });
-    }
-    updateViewport();
-    parent.addEventListener("resize", updateViewport);
-    parent.addEventListener("scroll", updateViewport, { passive:true });
-    var resizeObserver = new ResizeObserver(measureFrame);
-    resizeObserver.observe(host);
-    window.addEventListener("pagehide", function () {
-      resizeObserver.disconnect();
-      parent.removeEventListener("resize", updateViewport);
-      parent.removeEventListener("scroll", updateViewport);
-      if (measureFrameId) cancelAnimationFrame(measureFrameId);
-    }, { once:true });
-
-    function announceReady() {
-      requestAnimationFrame(function () {
-        var ready = window.RBLXToolsPageReady?.whenReady?.() || Promise.allSettled(window.RBLXToolsPendingPages || []);
-        ready.then(function () {
-          frameReady = true;
-          router.resize(frame, Math.max(host.scrollHeight, host.getBoundingClientRect().bottom));
-          router.ready(frame, location.href, document.title);
-        });
-      });
-    }
-    announceReady();
   }
 
   function initFastShellNavigation() {
@@ -7418,8 +7214,6 @@
   }
 
   function initShell() {
-    var frame = getContentFrame();
-    if (frame) { initContentFrame(frame); return; }
     var favicon = document.querySelector('link[rel="icon"]') || document.createElement("link");
     favicon.rel = "icon";
     favicon.type = "image/png";
@@ -7537,13 +7331,13 @@
       event.preventDefault();
       try {
         var destination = new URL(accountLink.href, window.location.href);
-        if (destination.origin === window.location.origin && !window.RBLXToolsShellNavigation?.hasFrame() && window.RBLXToolsAccount && typeof window.RBLXToolsAccount.navigate === "function" && window.RBLXToolsAccount.navigate(destination.pathname)) {
+        if (destination.origin === window.location.origin && window.RBLXToolsAccount && typeof window.RBLXToolsAccount.navigate === "function" && window.RBLXToolsAccount.navigate(destination.pathname)) {
           var accountMenu = accountLink.closest(".rblx-shell-profile-menu");
           if (accountMenu) accountMenu.removeAttribute("open");
           return;
         }
       } catch (_error) {}
-      if (accountLink.href !== location.href && !window.RBLXToolsShellNavigation?.navigate(accountLink.href)) window.location.assign(accountLink.href);
+      if (accountLink.href !== location.href) window.location.assign(accountLink.href);
     });
     // Header menus are lightweight overlays, not persistent panels. Keep only
     // the menu the member is interacting with open and dismiss them on any
@@ -7690,7 +7484,7 @@
       logoutCurrentUser();
     });
     initToggles();
-    initPersistentPageNavigation();
+    initStorePageNavigation();
     initFastShellNavigation();
     initFastImageLoading();
     initRightPanel();
