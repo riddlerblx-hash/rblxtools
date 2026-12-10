@@ -1607,6 +1607,7 @@
         var original = button.textContent;
         try {
           await navigator.clipboard.writeText(getShareUrl());
+          window.RBLXToolsQuestActivity?.("tool_share", { tool: location.pathname });
           button.textContent = "Copied Link";
         } catch (_error) {
           button.textContent = "Copy Failed";

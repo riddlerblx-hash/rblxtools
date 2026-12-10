@@ -1,5 +1,7 @@
 "use strict";
 
+const dailyQuests = require("./daily-quests");
+
 // Canonical 365-day streak plan supplied by RBLXTools.  XP is intentionally
 // stored as the approved curve rather than calculated in the browser.
 const DAILY_STREAK_XP = "50,51,53,56,58,61,64,67,71,74,78,82,86,90,94,99,103,108,112,117,122,127,131,137,142,147,152,157,163,168,174,179,185,191,197,203,208,214,220,227,233,239,245,251,258,264,271,277,284,290,297,304,310,317,324,331,338,345,352,359,366,373,380,387,394,402,409,416,424,431,439,446,454,461,469,477,484,492,500,508,516,523,531,539,547,555,563,571,580,588,596,604,612,621,629,637,646,654,662,671,679,688,696,705,713,722,731,739,748,757,766,774,783,792,801,810,819,828,837,846,855,864,873,882,891,900,910,919,928,937,947,956,965,975,984,994,1003,1012,1022,1031,1041,1051,1060,1070,1079,1089,1099,1109,1118,1128,1138,1148,1157,1167,1177,1187,1197,1207,1217,1227,1237,1247,1257,1267,1277,1287,1297,1307,1318,1328,1338,1348,1359,1369,1379,1389,1400,1410,1421,1431,1441,1452,1462,1473,1483,1494,1504,1515,1525,1536,1547,1557,1568,1579,1589,1600,1611,1622,1632,1643,1654,1665,1676,1687,1697,1708,1719,1730,1741,1752,1763,1774,1785,1796,1807,1819,1830,1841,1852,1863,1874,1885,1897,1908,1919,1930,1942,1953,1964,1976,1987,1998,2010,2021,2033,2044,2056,2067,2079,2090,2102,2113,2125,2136,2148,2160,2171,2183,2194,2206,2218,2230,2241,2253,2265,2277,2288,2300,2312,2324,2336,2348,2360,2371,2383,2395,2407,2419,2431,2443,2455,2467,2479,2491,2503,2516,2528,2540,2552,2564,2576,2588,2601,2613,2625,2637,2650,2662,2674,2686,2699,2711,2724,2736,2748,2761,2773,2786,2798,2810,2823,2835,2848,2860,2873,2885,2898,2911,2923,2936,2948,2961,2974,2986,2999,3012,3024,3037,3050,3063,3075,3088,3101,3114,3126,3139,3152,3165,3178,3191,3204,3217,3229,3242,3255,3268,3281,3294,3307,3320,3333,3346,3359,3372,3386,3399,3412,3425,3438,3451,3464,3478,3491,3504,3517,3530,3544,3557,3570,3583,3597,3610,3623,3637,3650".split(",").map(Number);
@@ -42,64 +44,11 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
       { key: "emerald", name: "Emerald", requiredXp: 1500000, cashbackPercent: 10, tone: "emerald" },
       { key: "obsidian", name: "Obsidian", requiredXp: 3000000, cashbackPercent: 11, tone: "obsidian" },
     ],
-    quests: {
-      ai_daily: [{ key: "ai_spark", title: "AI spark", description: "Create one asset in any RBLXTools AI studio.", action: "ai_generation", target: 1, xp: 15 }],
-      ai_weekly: [{ key: "ai_ugc", title: "UGC inventor", description: "Generate three original UGC concepts this week.", action: "ai_ugc_generation", target: 3, xp: 75 }, { key: "ai_thumbnail", title: "Thumbnail director", description: "Create three thumbnail concepts this week.", action: "ai_thumbnail_generation", target: 3, xp: 75 }, { key: "ai_tip", title: "Creator support", description: "Tip AI tokens to another AI community creator.", action: "ai_token_tip", target: 1, xp: 50 }],
-      ai_monthly: [{ key: "ai_creator", title: "AI creator", description: "Finish 20 AI generations during the month.", action: "ai_generation", target: 20, xp: 300 }],
-      ai_global: [{ key: "ai_community_goal", title: "Creator community goal", description: "Help the entire community create 10,000 AI assets over this six-month season. Every active member earns the reward.", action: "ai_generation", target: 10000, xp: 500 }],
-      ai_milestone: [{ key: "first_ai", title: "First AI asset", description: "Generate your very first AI asset.", action: "ai_generation", target: 1, xp: 25 }, { key: "ai_100", title: "AI collection", description: "Create 100 AI assets across all studios.", action: "ai_generation", target: 100, xp: 500 }],
-      community_daily: [{ key: "community_comment", title: "Join the conversation", description: "Leave one constructive community comment today.", action: "community_comment", target: 1, xp: 20 }],
-      community_weekly: [{ key: "community_feedback", title: "Share helpful feedback", description: "Publish feedback that helps improve RBLXTools.", action: "community_feedback", target: 1, xp: 60 }, { key: "community_likes", title: "Support creators", description: "Like five posts from fellow creators.", action: "community_like", target: 5, xp: 50 }],
-      community_monthly: [{ key: "community_regular", title: "Community regular", description: "Write 12 helpful comments this month.", action: "community_comment", target: 12, xp: 200 }],
-      community_global: [{ key: "community_goal", title: "Community conversation", description: "Reach 25,000 helpful comments together over this six-month season. Every active member earns the reward.", action: "community_comment", target: 25000, xp: 350 }],
-      community_milestone: [{ key: "community_explorer", title: "Site explorer", description: "Explore five different RBLXTools pages.", action: "site_explore", target: 5, xp: 50 }, { key: "community_supporter", title: "Creator supporter", description: "Tip AI tokens to another creator.", action: "ai_token_tip", target: 1, xp: 50 }],
-      tools_daily: [{ key: "tool_daily", title: "Build something", description: "Complete one eligible creator tool action today.", action: "eligible_tool_use", target: 1, xp: 15 }],
-      tools_weekly: [{ key: "tool_weekly", title: "Creator momentum", description: "Complete 10 eligible creator tool actions this week.", action: "eligible_tool_use", target: 10, xp: 150 }],
-      tools_monthly: [{ key: "tool_monthly", title: "Toolbox regular", description: "Complete 40 eligible tool actions this month.", action: "eligible_tool_use", target: 40, xp: 350 }],
-      tools_global: [{ key: "tool_goal", title: "Tools in action", description: "Complete 50,000 tool actions together over this six-month season. Every active member earns the reward.", action: "eligible_tool_use", target: 50000, xp: 500 }],
-      tools_milestone: [{ key: "tool_100", title: "100 creator tools", description: "Complete 100 eligible creator tool actions.", action: "eligible_tool_use", target: 100, xp: 250 }],
-      codes_daily: [{ key: "code_daily", title: "Code scout", description: "Verify or vote on one Roblox game code today.", action: "code_vote", target: 1, xp: 15 }],
-      codes_weekly: [{ key: "code_weekly", title: "Code helper", description: "Vote on five Roblox game codes this week.", action: "code_vote", target: 5, xp: 75 }, { key: "code_submit", title: "Code contributor", description: "Submit a working Roblox game code.", action: "code_submit", target: 1, xp: 100 }],
-      codes_monthly: [{ key: "code_monthly", title: "Code curator", description: "Help verify 20 codes during the month.", action: "code_vote", target: 20, xp: 250 }],
-      codes_global: [{ key: "code_goal", title: "Codes for everyone", description: "Help verify 30,000 Roblox codes together over this six-month season. Every active member earns the reward.", action: "code_vote", target: 30000, xp: 450 }],
-      codes_milestone: [{ key: "code_first", title: "First code check", description: "Verify your first Roblox game code.", action: "code_vote", target: 1, xp: 25 }],
-      payments_daily: [{ key: "payment_daily", title: "First supporter", description: "Make a verified RBLXTools purchase.", action: "purchase", target: 1, xp: 50 }],
-      payments_weekly: [{ key: "payment_weekly", title: "Creator upgrade", description: "Complete two verified purchases this week.", action: "purchase", target: 2, xp: 100 }],
-      payments_monthly: [{ key: "payment_monthly", title: "Monthly supporter", description: "Complete three verified purchases this month.", action: "purchase", target: 3, xp: 200 }],
-      payments_global: [{ key: "payment_goal", title: "Fund the toolkit", description: "Reach 2,500 verified community purchases together over this six-month season. Every active member earns the reward.", action: "purchase", target: 2500, xp: 750 }],
-      payments_milestone: [{ key: "first_purchase", title: "First purchase", description: "Complete your first verified RBLXTools purchase.", action: "purchase", target: 1, xp: 100 }],
-      global_global: [
-        { key: "global_ai_assets", title: "AI asset marathon", description: "Create 10,000 AI assets together during this six-month season.", action: "ai_generation", target: 10000, xp: 2500 },
-        { key: "global_tool_uses", title: "Tools in motion", description: "Complete 10,000 eligible creator-tool actions together during this six-month season.", action: "eligible_tool_use", target: 10000, xp: 2500 },
-        { key: "global_purchases", title: "Fund the toolkit", description: "Complete 1,000 verified RBLXTools purchases together during this six-month season.", action: "purchase", target: 1000, xp: 5000 },
-        { key: "global_conversations", title: "Community conversation", description: "Write 1,000 helpful community comments together during this six-month season.", action: "community_comment", target: 1000, xp: 1000 },
-        { key: "global_code_votes", title: "Codes for everyone", description: "Verify 5,000 Roblox game codes together during this six-month season.", action: "code_vote", target: 5000, xp: 1250 },
-        { key: "global_creator_support", title: "Creator support", description: "Send 2,000 AI-token tips to creators together during this six-month season.", action: "ai_token_tip", target: 2000, xp: 1500 },
-      ],
-      milestones_milestone: [
-        { key: "milestone_first_ai", title: "First AI asset", description: "Create your first AI asset this season.", action: "ai_generation", target: 1, xp: 25 },
-        { key: "milestone_ai_collection", title: "AI collection", description: "Create 100 AI assets this season.", action: "ai_generation", target: 100, xp: 500 },
-        { key: "milestone_toolbox", title: "Toolbox builder", description: "Complete 100 eligible creator-tool actions this season.", action: "eligible_tool_use", target: 100, xp: 500 },
-        { key: "milestone_contributor", title: "Community contributor", description: "Leave 50 helpful community comments this season.", action: "community_comment", target: 50, xp: 350 },
-        { key: "milestone_code_helper", title: "Code helper", description: "Verify 100 Roblox game codes this season.", action: "code_vote", target: 100, xp: 400 },
-        { key: "milestone_supporter", title: "Creator supporter", description: "Tip AI tokens to 25 creators this season.", action: "ai_token_tip", target: 25, xp: 600 },
-      ],
-    },
+    quests: { daily: dailyQuests, weekly: [], monthly: [], global: [], milestones: [] },
     products: { default: { cashbackEligible: true, cashbackMultiplier: 1, purchaseXpMultiplier: 1 } },
   };
 
-  // The old catalog is retired while the custom quest list is rebuilt.
-  // Keep every schedule visible to the UI, but with no active quests.
-  DEFAULT_CONFIG.quests = { daily: [], weekly: [], monthly: [], global: [], milestones: [] };
   const clone = (value) => JSON.parse(JSON.stringify(value));
-  // The custom catalog stays empty until its individual quest list is
-  // published. It uses five schedules only: daily, weekly, monthly, global,
-  // and milestones.
-  const normalizeQuestBuckets = (quests) => Object.entries(quests || {}).reduce((all, [kind, source]) => {
-    const base = Array.isArray(source) ? source : [];
-    all[kind] = base.slice(0, kind === "global" ? 1 : 3);
-    return all;
-  }, {});
   const iso = () => now().toISOString();
   // Streaks are calendar-day rewards, not rolling 24-hour timers. Use the
   // site's configured calendar so a member can claim again at local midnight.
@@ -114,22 +63,6 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
       return all;
     }, {});
     return `${parts.year}-${parts.month}-${parts.day}`;
-  };
-  const weekKey = (date = now()) => {
-    const copy = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-    const day = copy.getUTCDay() || 7;
-    copy.setUTCDate(copy.getUTCDate() + 4 - day);
-    const yearStart = new Date(Date.UTC(copy.getUTCFullYear(), 0, 1));
-    return copy.getUTCFullYear() + "-W" + String(Math.ceil((((copy - yearStart) / 86400000) + 1) / 7)).padStart(2, "0");
-  };
-  const monthKey = (date = now()) => `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
-  const halfYearKey = (date = now()) => `${date.getUTCFullYear()}-H${date.getUTCMonth() < 6 ? 1 : 2}`;
-  const questPeriod = (kind, date = now()) => {
-    if (kind === "daily" || kind.endsWith("_daily")) return ["daily", utcDay(date)];
-    if (kind === "weekly" || kind.endsWith("_weekly")) return ["weekly", weekKey(date)];
-    if (kind === "monthly" || kind.endsWith("_monthly")) return ["monthly", monthKey(date)];
-    if (kind === "global" || kind === "milestones" || kind.endsWith("_global") || kind.endsWith("_milestone")) return ["halfyear", halfYearKey(date)];
-    return ["lifetime", "lifetime"];
   };
   const getState = () => {
     const raw = readJsonFile(statePath, {});
@@ -147,7 +80,7 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
         ranks: defaults.ranks,
         // Quest catalog ships with the application; keep it current when a
         // previous runtime snapshot contains an older generated catalog.
-        quests: normalizeQuestBuckets({ daily: [], weekly: [], monthly: [], global: [], milestones: [] }),
+        quests: defaults.quests,
         products: { ...defaults.products, ...(savedConfig.products || {}) },
       },
       members: raw.members && typeof raw.members === "object" ? raw.members : {},
@@ -185,26 +118,30 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     return { awarded: true, entry };
   }
 
-  function completeQuests(state, userId) {
-    const config = state.config;
-    const member = memberFor(state, userId);
-    const nowDate = now();
-    Object.keys(config.quests || {}).forEach((kind) => {
-      const [period, window] = questPeriod(kind, nowDate);
-      (config.quests?.[kind] || []).forEach((quest) => {
-        const target = Math.max(1, Number(quest.target) || 1);
-        const count = quest.action === "streak_days"
-          ? Number(member.currentStreak || 0)
-          : kind.endsWith("_global")
-            ? state.xpLedger.filter((entry) => entry.action === quest.action && halfYearKey(new Date(entry.createdAt)) === window).length
-            : eventCount(state, userId, quest.action, (entry) => period === "lifetime" || (period === "daily" ? entry.createdAt.slice(0, 10) === window : period === "weekly" ? weekKey(new Date(entry.createdAt)) === window : period === "monthly" ? monthKey(new Date(entry.createdAt)) === window : halfYearKey(new Date(entry.createdAt)) === window));
-        const recipients = kind.endsWith("_global") ? Object.keys(state.members) : [String(userId)];
-        recipients.forEach((recipientId) => {
-          const key = `quest:${kind}:${quest.key}:${window}:${recipientId}`;
-          if (count >= target && !state.xpLedger.some((entry) => entry.sourceKey === key)) award(state, { userId: recipientId, sourceKey: key, action: "quest_reward", title: `${quest.title} completed`, amount: quest.xp, note: `${kind.replace(/_/g, " ")} quest`, metadata: { questKey: quest.key, kind, window } });
-        });
-      });
+  function dailyProgress(state, userId, plan, window) {
+    const quests = state.config.quests.daily.filter((quest) => !quest.plan || plan === "plus" || plan === "pro");
+    const events = new Map();
+    for (const entry of state.xpLedger) {
+      if (entry.userId !== String(userId) || entry.metadata?.questDay !== window) continue;
+      if (!events.has(entry.action)) events.set(entry.action, []);
+      events.get(entry.action).push(entry);
+    }
+    const progress = quests.filter((quest) => quest.action !== "daily_complete").map((quest) => {
+      const matches = (events.get(quest.action) || []).filter(({ metadata = {} }) => Object.entries(quest.match || {}).every(([key, value]) => Array.isArray(value) ? value.includes(metadata[key]) : metadata[key] === value));
+      const count = quest.distinct ? new Set(matches.map(({ metadata }) => metadata?.[quest.distinct]).filter(Boolean)).size : matches.length;
+      return { ...quest, progress: Math.min(quest.target, count) };
     });
+    const finalQuest = quests.find((quest) => quest.action === "daily_complete");
+    if (finalQuest) progress.push({ ...finalQuest, target: progress.length, progress: progress.filter((quest) => quest.progress >= quest.target).length });
+    return progress;
+  }
+
+  function completeQuests(state, userId, plan) {
+    const window = utcDay();
+    for (const quest of dailyProgress(state, userId, plan, window)) {
+      if (quest.progress < quest.target) continue;
+      award(state, { userId, sourceKey: `quest:daily:${quest.key}:${window}:${userId}`, action: "quest_reward", title: `${quest.title} completed`, amount: quest.xp, note: "daily quest", metadata: { questKey: quest.key, kind: "daily", window } });
+    }
   }
 
   function recordActivity({ userId, sourceKey, action, title, amount, note = "", metadata = {}, limitKey = "", xpMultiplier = 1 }) {
@@ -220,21 +157,27 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     const multiplier = xpMultiplier === 2 ? 2 : xpMultiplier === 1.5 ? 1.5 : 1;
     const adjustedXp = Math.round(baseXp * multiplier);
     const result = award(state, { userId, sourceKey, action, title, amount: adjustedXp, note: multiplier > 1 ? `${note}${note ? " · " : ""}${baseXp} XP × ${multiplier}` : note, metadata: { ...metadata, baseXp, xpMultiplier: multiplier } });
-    if (result.awarded) completeQuests(state, userId);
     saveState(state);
     return { ...result, overview: buildOverviewFromState(state, userId) };
   }
 
-  function trackActivity({ userId, sourceKey, action, title, note = "", metadata = {} }) {
+  function trackActivity({ userId, sourceKey, action, title, note = "", metadata = {}, questPlan }) {
     if (!userId || !sourceKey || !action) return { tracked: false, overview: null };
     const state = getState();
-    if (state.xpLedger.some((entry) => entry.sourceKey === String(sourceKey))) return { tracked: false, overview: buildOverviewFromState(state, userId) };
+    if (questPlan) {
+      const questDay = utcDay();
+      sourceKey = questDay + ":" + sourceKey;
+      metadata = { ...metadata, questDay };
+      // No daily quest needs more than five uses of any individual tool.
+      if (action === "tool_use" && eventCount(state, userId, action, (entry) => entry.metadata?.questDay === questDay && entry.metadata?.tool === metadata.tool) >= 5) return { tracked: false, overview: null };
+    }
+    if (state.xpLedger.some((entry) => entry.sourceKey === String(sourceKey))) return { tracked: false, overview: questPlan ? null : buildOverviewFromState(state, userId) };
     const member = memberFor(state, userId);
     state.xpLedger.push({ id: randomUUID(), userId: String(userId), sourceKey: String(sourceKey), action, title: title || action, amount: 0, note, metadata, createdAt: iso() });
     member.updatedAt = iso();
-    completeQuests(state, userId);
+    if (questPlan) completeQuests(state, userId, questPlan);
     saveState(state);
-    return { tracked: true, overview: buildOverviewFromState(state, userId) };
+    return { tracked: true, overview: questPlan ? null : buildOverviewFromState(state, userId) };
   }
 
   function getDailyReward(member, membershipMultiplier = 1) {
@@ -393,7 +336,7 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     return matching;
   }
 
-  function buildOverviewFromState(state, userId) {
+  function buildOverviewFromState(state, userId, questPlan) {
     const config = state.config;
     const member = memberFor(state, userId);
     const rank = rankFor(config, member.lifetimeXp);
@@ -401,19 +344,15 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     const ordered = config.ranks.slice().sort((a, b) => a.requiredXp - b.requiredXp);
     const currentIndex = ordered.findIndex((item) => item.key === rank.key);
     const nextRank = ordered[currentIndex + 1] || null;
-    const createQuest = (kind) => (config.quests?.[kind] || []).map((quest) => {
-      const [period, window] = questPeriod(kind);
-      const amount = quest.action === "streak_days" ? member.currentStreak
-        : kind.endsWith("_global") ? state.xpLedger.filter((entry) => entry.action === quest.action && halfYearKey(new Date(entry.createdAt)) === window).length
-          : eventCount(state, userId, quest.action, (entry) => period === "lifetime" || (period === "daily" ? entry.createdAt.slice(0, 10) === window : period === "weekly" ? weekKey(new Date(entry.createdAt)) === window : period === "monthly" ? monthKey(new Date(entry.createdAt)) === window : halfYearKey(new Date(entry.createdAt)) === window));
-      const key = `quest:${kind}:${quest.key}:${window}:${String(userId)}`;
-      return { ...quest, progress: Math.min(Number(quest.target) || 1, amount), completed: state.xpLedger.some((entry) => entry.sourceKey === key) };
-    });
+    const window = utcDay();
+    const daily = questPlan ? dailyProgress(state, userId, questPlan, window).map((quest) => ({
+      ...quest, completed: state.xpLedger.some((entry) => entry.sourceKey === `quest:daily:${quest.key}:${window}:${userId}`),
+    })) : [];
     const cashbacks = state.cashbackLedger.filter((entry) => entry.userId === String(userId));
     return {
       rank, ranks: ordered, cashbackTier, cashbackTiers: (Array.isArray(config.cashbackTiers) && config.cashbackTiers.length ? config.cashbackTiers : config.ranks).slice().sort((a, b) => a.requiredXp - b.requiredXp), lifetimeXp: member.lifetimeXp, currentStreak: member.currentStreak, longestStreak: member.longestStreak, lastQualifyingActivityDate: member.lastQualifyingActivityDate,
       nextRank, xpToNextRank: nextRank ? Math.max(0, nextRank.requiredXp - member.lifetimeXp) : 0,
-      quests: Object.keys(config.quests || {}).reduce((all, kind) => { all[kind] = createQuest(kind); return all; }, {}),
+      quests: { daily, weekly: [], monthly: [], global: [], milestones: [] },
       cashback: { pendingCents: cashbacks.filter((entry) => entry.status === "pending").reduce((sum, entry) => sum + entry.cashbackCents, 0), availableCents: cashbacks.filter((entry) => entry.status === "available").reduce((sum, entry) => sum + entry.cashbackCents, 0), lifetimeCents: cashbacks.filter((entry) => entry.status !== "reversed").reduce((sum, entry) => sum + entry.cashbackCents, 0), ledger: cashbacks.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 50) },
       xpLedger: state.xpLedger.filter((entry) => entry.userId === String(userId)).slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 75),
     };
@@ -451,7 +390,7 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
   };
 
   const resetMember = (userId) => { const state = getState(); const id = String(userId || ""); delete state.members[id]; state.xpLedger = state.xpLedger.filter((entry) => String(entry.userId || "") !== id); state.cashbackLedger = state.cashbackLedger.filter((entry) => String(entry.userId || "") !== id); saveState(state); return getMemberSummary(id); };
-  return { defaultConfig: clone(DEFAULT_CONFIG), getOverview: (userId) => { const state = getState(); const result = buildOverviewFromState(state, userId); saveState(state); return result; }, getMemberSummary, getTopMemberSummaries, getDailyStreak, claimDailyStreak, restoreDailyStreak, restartDailyStreak, recordActivity, trackActivity, recordPurchase, markPurchaseReversed, releaseMatureCashback, resetMember, getConfig: () => getState().config, setConfig: (config) => { const state = getState(); state.config = config; saveState(state); return state.config; } };
+  return { defaultConfig: clone(DEFAULT_CONFIG), getOverview: (userId, questPlan = "free") => { const state = getState(); completeQuests(state, userId, questPlan); const result = buildOverviewFromState(state, userId, questPlan); saveState(state); return result; }, getMemberSummary, getTopMemberSummaries, getDailyStreak, claimDailyStreak, restoreDailyStreak, restartDailyStreak, recordActivity, trackActivity, recordPurchase, markPurchaseReversed, releaseMatureCashback, resetMember, getConfig: () => getState().config, setConfig: (config) => { const state = getState(); state.config = config; saveState(state); return state.config; } };
 }
 
 module.exports = { createRewardsEngine };

@@ -265,7 +265,7 @@
     function bindCopyButtons() {
       root.querySelectorAll("[data-copy]").forEach(function (button) {
         button.onclick = async function () {
-          try { await navigator.clipboard.writeText(button.dataset.copy); button.textContent = "Copied"; setTimeout(function () { button.textContent = "Copy"; }, 1000); } catch (_) { button.textContent = "Copy failed"; }
+          try { await navigator.clipboard.writeText(button.dataset.copy); var row = button.closest("[data-code-id]"); if (row?.dataset.codeStatus === "working") window.RBLXToolsQuestActivity?.("code_copy", { id: row.dataset.codeId, slug: codePostSlug(location.pathname) }); button.textContent = "Copied"; setTimeout(function () { button.textContent = "Copy"; }, 1000); } catch (_) { button.textContent = "Copy failed"; }
         };
       });
     }

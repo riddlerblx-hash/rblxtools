@@ -2018,6 +2018,29 @@
     return String(path || "").split("?")[0].split("#")[0].toLowerCase();
   }
 
+  function readToolBookmarks() {
+    try {
+      var saved = JSON.parse(localStorage.getItem("rblxtools-bookmarked-tools") || "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch (_error) { return {}; }
+  }
+
+  function renderToolBookmarks() {
+    var nav = document.getElementById("rblxShellNavScroll");
+    if (!nav) return;
+    var group = nav.querySelector("[data-shell-tool-bookmarks]");
+    if (group) group.remove();
+    var items = Object.entries(readToolBookmarks()).filter(function (item) { return /^\/[a-z0-9-]+$/.test(item[0]); });
+    if (!items.length) return;
+    group = document.createElement("section");
+    group.className = "rblx-shell-nav-group";
+    group.dataset.shellToolBookmarks = "";
+    group.innerHTML = '<h3 class="rblx-shell-nav-group-title">Bookmarked Tools</h3>' + items.map(function (item) {
+      return '<a class="rblx-shell-nav-link" href="' + item[0] + '"><span>' + escapeHtml(item[1]) + "</span></a>";
+    }).join("");
+    nav.prepend(group);
+  }
+
   function buildNavMarkup() {
     var currentPath = normalizePath(window.location.pathname);
     var isLoggedIn = Boolean(shellState.currentUser && shellState.currentUser.loggedIn);
@@ -3298,6 +3321,64 @@
     return '<div class="rblx-header-center"><nav class="rblx-header-nav" aria-label="Primary navigation"><a href="./index">Home</a>' + menu('Tools', [['./template-background-changer', 'Background Changer'], ['./media-downloader', 'Media'], ['./audio-downloader', 'Audio'], ['./robux-calculator', 'Robux Calculator'], ['./animation-spoofer', 'Animations']]) + menu('AI tools', [['./ai-clothing-studio', 'AI Clothing Templates'], ['./ugc-ai', 'AI UGC'], ['./ai-media', 'AI Media']]) + '<a class="rblx-header-popular" href="./template-downloader">Clothing <small>Popular</small></a><a class="rblx-header-popular" href="./ugc-downloader">UGC <small>Popular</small></a><a href="./codes">Roblox Codes</a><a href="./discord-bot">Discord Bot</a><a href="./rewards">Rewards</a>' + menu('More', [['./subscriptions', 'Subscriptions'], ['./ai-tokens', 'AI Tokens'], ['./discord-bot', 'Discord Bot'], ['./rewards', 'Rewards'], ['./community', 'Community'], ['./leaderboards', 'Leaderboards']]) + '</nav><form id="rblxHeaderSearch" class="rblx-header-search" role="search" autocomplete="off"><label for="rblxHeaderSearchInput">Search RBLXTools</label><span aria-hidden="true">⌕</span><input id="rblxHeaderSearchInput" type="search" name="q" placeholder="Search pages, codes &amp; posts"><button type="button" aria-label="Clear search" hidden>×</button><div id="rblxHeaderSearchResults" class="rblx-header-search-results" role="listbox" hidden></div></form></div>';
   }
 
+  function trackQuestActivity(action, detail) {
+    var token = getToken();
+    if (!token && !shellState.currentUser?.loggedIn) return;
+    fetch(API_BASE + "/api/rewards/daily-activity", {
+      method: "POST", credentials: "include", keepalive: true,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify(Object.assign({ action: action }, detail)),
+    }).catch(function () {});
+  }
+  window.RBLXToolsQuestActivity = trackQuestActivity;
+
+  function initQuestInteractions() {
+    var tool = normalizePath(location.pathname);
+    document.addEventListener("ended", function (event) {
+      if (event.target.matches?.(".tutorial-video-box video, .video-box video")) trackQuestActivity("tutorial_watch", { tool: tool });
+    }, true);
+    document.addEventListener("toggle", function (event) {
+      var menu = event.target;
+      if (!menu.open || !menu.matches?.(".rblx-header-menu,.rblx-shell-profile-menu")) return;
+      var category = menu.matches(".rblx-shell-profile-menu") ? "account" : menu.querySelector("summary")?.textContent.replace("⌄", "").trim().toLowerCase();
+      if (category) trackQuestActivity("nav_category", { id: category });
+    }, true);
+    document.addEventListener("click", function (event) {
+      var target = event.target;
+      if (!target.closest) return;
+      var link = target.closest(".rblx-shell-nav-group .rblx-shell-nav-link, #rblxHeaderSearchResults a, .rblx-header-popular");
+      if (link?.closest("#rblxHeaderSearchResults")) trackQuestActivity("tool_search", { tool: new URL(link.href).pathname });
+      else if (link?.closest(".rblx-shell-nav-group")) {
+        var category = link.closest(".rblx-shell-nav-group").querySelector(".rblx-shell-nav-group-title").textContent.toLowerCase();
+        trackQuestActivity("nav_category", { id: category });
+      } else if (link?.classList.contains("rblx-header-popular")) trackQuestActivity("nav_category", { id: new URL(link.href).pathname.includes("ugc") ? "ugc" : "clothing" });
+      if (target.closest("[data-share-page]") || (tool === "/robux-calculator" && target.closest("[data-share]"))) trackQuestActivity("tool_share", { tool: tool });
+    });
+  }
+
+  function mountToolBookmark(after) {
+    var tool = location.pathname.replace(/\.html$/i, "").replace(/\/$/, "");
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "mini-btn";
+    function show(saved) {
+      button.textContent = saved ? "Bookmarked" : "Bookmark tool";
+      button.setAttribute("aria-pressed", String(saved));
+    }
+    show(Boolean(readToolBookmarks()[tool]));
+    button.addEventListener("click", function () {
+      var bookmarks = readToolBookmarks();
+      var saving = !bookmarks[tool];
+      if (saving) bookmarks[tool] = document.title.split("|")[0].trim();
+      else delete bookmarks[tool];
+      try { localStorage.setItem("rblxtools-bookmarked-tools", JSON.stringify(bookmarks)); } catch (_error) { return; }
+      show(saving);
+      renderToolBookmarks();
+      if (saving) trackQuestActivity("tool_bookmark", { tool: tool });
+    });
+    after.insertAdjacentElement("afterend", button);
+  }
+
   function initHeaderSearch() {
     var form = document.getElementById("rblxHeaderSearch");
     var input = document.getElementById("rblxHeaderSearchInput");
@@ -3347,7 +3428,7 @@
     }
     input.addEventListener("input", function () { window.clearTimeout(timer); timer = window.setTimeout(search, 150); });
     input.addEventListener("focus", function () { if (String(input.value || "").trim().length >= 2) search(); });
-    form.addEventListener("submit", function (event) { event.preventDefault(); if (currentResults[0] && currentResults[0].href) window.location.href = currentResults[0].href; else search(); });
+    form.addEventListener("submit", function (event) { event.preventDefault(); if (currentResults[0] && currentResults[0].href) { trackQuestActivity("tool_search", { tool: new URL(currentResults[0].href, location.href).pathname }); window.location.href = currentResults[0].href; } else search(); });
     if (clear) clear.addEventListener("click", function () { input.value = ""; clear.hidden = true; close(); input.focus(); });
     document.addEventListener("click", function (event) { if (!form.contains(event.target)) close(); });
     document.addEventListener("keydown", function (event) { if (event.key === "Escape" && !results.hidden) { close(); input.blur(); } });
@@ -5097,6 +5178,7 @@
     var navScroll = document.getElementById("rblxShellNavScroll");
     if (navScroll && shellState.renderedCommunityUnreadCount !== shellState.communityUnreadCount) {
       navScroll.innerHTML = buildNavMarkup();
+      renderToolBookmarks();
       shellState.renderedCommunityUnreadCount = shellState.communityUnreadCount;
     }
   }
@@ -5233,6 +5315,7 @@
     var navScroll = document.getElementById("rblxShellNavScroll");
     if (navScroll) {
       navScroll.innerHTML = buildNavMarkup();
+      renderToolBookmarks();
       shellState.renderedCommunityUnreadCount = shellState.communityUnreadCount;
     }
     refreshCurrentProfile();
@@ -6159,7 +6242,7 @@
 
   function initSharedToolShowcase() {
     var currentPath = String(window.location.pathname || "/").replace(/\/+$|^\/+|\.html$/g, "");
-    if (currentPath === "" || currentPath === "template-downloader") return;
+    if (!currentPath) return;
     if (document.readyState === "loading") {
       if (!window.__rblxSharedShowcaseQueued) {
         window.__rblxSharedShowcaseQueued = true;
@@ -6191,10 +6274,9 @@
     }
     if (showcaseViewport.dataset.sharedShowcaseBound === "true") return;
     showcaseViewport.dataset.sharedShowcaseBound = "true";
+    mountToolBookmark(openTool);
 
     var SHOWCASE_INTERVAL_MS = window.matchMedia && window.matchMedia("(max-width: 820px)").matches ? 30000 : 45000;
-    var showcaseTimer = null;
-    var showcaseProgressTimer = null;
     var activeToolIndex = 0;
     var toolsData = [
       { name: "Clothing", desc: "Access supported Roblox clothing templates fast.", href: "./template-downloader", plus: false, icon: "spark", tag: "Clothing Tool", tone: "linear-gradient(180deg,#50395a,#2d2035)" },
@@ -6204,23 +6286,32 @@
       { name: "Media", desc: "Access supported media assets quickly.", href: "./media-downloader", plus: false, icon: "media", tag: "Media Tool", tone: "linear-gradient(180deg,#5a3b61,#32213a)" },
       { name: "Audio", desc: "Fetch audio asset files from supported IDs.", href: "./audio-downloader", plus: false, icon: "audio", tag: "Audio Tool", tone: "linear-gradient(180deg,#6a3e3a,#3f2523)" },
       { name: "Animations", desc: "Premium animation utility for advanced workflows.", href: "./animation-spoofer", plus: true, icon: "rig", tag: "Plus Tool", tone: "linear-gradient(180deg,#3a456f,#212846)" }
-    ].filter(function (tool) {
-      if (tool.adminOnly && !shellState.isAdmin) return false;
-      return String(tool.href || "").replace(/^\.\//, "").replace(/\.html$/, "") !== currentPath;
-    });
-
-    if (!toolsData.length) return;
-
-    function updateShowcaseProgress() {
-      showcaseProgress.style.width = "0%";
-      var start = Date.now();
-      if (showcaseProgressTimer) clearInterval(showcaseProgressTimer);
-      showcaseProgressTimer = setInterval(function () {
-        var elapsed = Date.now() - start;
-        var percent = Math.min(100, (elapsed / SHOWCASE_INTERVAL_MS) * 100);
-        showcaseProgress.style.width = percent + "%";
-        if (percent >= 100) clearInterval(showcaseProgressTimer);
-      }, 200);
+    ];
+    var manualOffset = 0;
+    var offsetKey = "rblx-other-tools-offset";
+    function toolIsCurrent(index) {
+      var path = toolsData[index].href.slice(2);
+      var aliases = { clothing: "template-downloader", "background-changer": "template-background-changer", ugc: "ugc-downloader", media: "media-downloader", audio: "audio-downloader", animations: "animation-spoofer" };
+      return path === (aliases[currentPath] || currentPath);
+    }
+    function nextAvailable(index, direction) {
+      var next = ((index % toolsData.length) + toolsData.length) % toolsData.length;
+      return toolIsCurrent(next) ? (next + direction + toolsData.length) % toolsData.length : next;
+    }
+    function updateShowcase(initial) {
+      if (!showcaseViewport.isConnected) { window.clearInterval(timer); return; }
+      try { manualOffset = Number(sessionStorage.getItem(offsetKey)) || 0; } catch (_error) {}
+      var elapsed = Date.now();
+      var slot = Math.floor(elapsed / SHOWCASE_INTERVAL_MS) % toolsData.length;
+      var index = ((slot + manualOffset) % toolsData.length + toolsData.length) % toolsData.length;
+      // When the shared slot is this page, use a slide other than either neighbor.
+      if (toolIsCurrent(index)) index = (index + 2) % toolsData.length;
+      showcaseProgress.style.transform = "scaleX(" + (elapsed % SHOWCASE_INTERVAL_MS) / SHOWCASE_INTERVAL_MS + ")";
+      if (initial || index !== activeToolIndex) {
+        activeToolIndex = index;
+        renderToolSlide();
+        if (!initial && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) showcasePanel.animate?.([{ opacity: .45 }, { opacity: 1 }], 220);
+      }
     }
 
     function renderToolSlide() {
@@ -6233,29 +6324,12 @@
       slideLogoPreview.style.background = tool.tone;
     }
 
-    function animateToolSlide(nextIndex) {
-      if (nextIndex === activeToolIndex) return;
-      showcasePanel.classList.add("animating");
-      window.setTimeout(function () {
-        activeToolIndex = nextIndex;
-        renderToolSlide();
-        showcasePanel.classList.remove("animating");
-      }, 220);
-    }
-
-    function restartShowcaseTimer() {
-      if (showcaseTimer) clearInterval(showcaseTimer);
-      updateShowcaseProgress();
-      showcaseTimer = setInterval(function () {
-        animateToolSlide((activeToolIndex + 1) % toolsData.length);
-        updateShowcaseProgress();
-      }, SHOWCASE_INTERVAL_MS);
-    }
-
-    function goToTool(nextIndex) {
-      var normalizedIndex = (nextIndex + toolsData.length) % toolsData.length;
-      animateToolSlide(normalizedIndex);
-      restartShowcaseTimer();
+    function goToTool(direction) {
+      var index = nextAvailable(activeToolIndex + direction, direction);
+      var slot = Math.floor(Date.now() / SHOWCASE_INTERVAL_MS) % toolsData.length;
+      manualOffset = index - slot;
+      try { sessionStorage.setItem(offsetKey, String(manualOffset)); } catch (_error) {}
+      updateShowcase(false);
     }
 
     function showPlusGate() {
@@ -6287,8 +6361,8 @@
       showPlusGate();
     }
 
-    prevTool.addEventListener("click", function () { goToTool(activeToolIndex - 1); });
-    nextTool.addEventListener("click", function () { goToTool(activeToolIndex + 1); });
+    prevTool.addEventListener("click", function () { goToTool(-1); });
+    nextTool.addEventListener("click", function () { goToTool(1); });
     openTool.addEventListener("click", openCurrentTool);
     if (closeGate) closeGate.addEventListener("click", hidePlusGate);
     if (plusGate && plusGate.dataset.rblxPersistentGate !== "true") {
@@ -6296,26 +6370,11 @@
         if (event.target && event.target.id === "plusGate") hidePlusGate();
       });
     }
-    // Touch browsers can emit synthetic hover events, which used to pause this slider forever.
-    var supportsHoverPause = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-    if (supportsHoverPause) {
-      showcaseViewport.addEventListener("mouseenter", function () {
-        if (showcaseTimer) clearInterval(showcaseTimer);
-        if (showcaseProgressTimer) clearInterval(showcaseProgressTimer);
-      });
-      showcaseViewport.addEventListener("mouseleave", restartShowcaseTimer);
-    }
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) {
-        if (showcaseTimer) clearInterval(showcaseTimer);
-        if (showcaseProgressTimer) clearInterval(showcaseProgressTimer);
-        return;
-      }
-      restartShowcaseTimer();
-    });
-
-    renderToolSlide();
-    restartShowcaseTimer();
+    showcaseProgress.style.width = "100%";
+    showcaseProgress.style.transformOrigin = "left center";
+    showcaseProgress.style.transition = "none";
+    var timer = window.setInterval(updateShowcase, 100);
+    updateShowcase(true);
   }
 
   function initSharedToolActivityFeed() {
@@ -6490,6 +6549,7 @@
       // guarantees Media, Audio, Animation, UGC, and client-only tools retain
       // the exact asset ID and preview required by the public activity card.
       var headers = { "Content-Type": "application/json" }; var token = window.RBLXToolsAuth && window.RBLXToolsAuth.getSessionToken ? window.RBLXToolsAuth.getSessionToken() : ""; if (token) { headers.Authorization = "Bearer " + token; headers["X-RBLXTools-Session"] = token; }
+      if (detail.tool === "background-changer" && window.crypto?.randomUUID) detail.requestId = window.crypto.randomUUID();
       fetch("/tool-activity", { method: "POST", credentials: "same-origin", headers: headers, body: JSON.stringify(detail) }).then(function(){ refresh(); }).catch(function(){});
     });
   }
@@ -7430,6 +7490,8 @@
     initSharedHomeBannerAds();
     initSharedMobileBannerAds();
     initShellSidebarAds();
+    initQuestInteractions();
+    renderToolBookmarks();
     initSharedToolShowcase();
     initSharedToolActivityFeed();
     initSharedToolStats();

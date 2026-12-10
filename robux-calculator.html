@@ -1662,6 +1662,7 @@
           return;
         }
         function finish(ok) {
+          if (ok && button?.id === "rblx-copy-page-link") window.RBLXToolsQuestActivity?.("tool_share", { tool: "robux-calculator" });
           updateButtonText(button, ok ? "Copied" : "Copy blocked");
         }
         if (navigator.clipboard && window.isSecureContext) {
@@ -2360,7 +2361,10 @@
 
       qsa("input, select, textarea").forEach(function (input) {
         input.addEventListener("input", updateAll);
-        input.addEventListener("change", updateAll);
+        input.addEventListener("change", function () {
+          updateAll();
+          if (this.value.trim()) window.RBLXToolsQuestActivity?.("tool_use", { tool: "robux-calculator", id: crypto.randomUUID() });
+        });
       });
 
       qsa("[data-copy]").forEach(function (button) {

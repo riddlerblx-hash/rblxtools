@@ -8409,6 +8409,7 @@ app.post("/api/wheel-of-fortune/spin", async (req, res) => {
       spin.claimedAt = new Date().toISOString();
       spin.award = award;
       writeReferralProgram(state);
+      trackDailyQuest(user, "wheel_spin", spin.id);
       addSiteNotification({ recipientId: user.id, category: "wheel", title: `Wheel of Fortune reward unlocked: ${prize.label}.`, href: "./account-overview?tab=rewards" });
     } catch (awardError) {
       if (ticket) { ticket.status = "available"; ticket.spentAt = null; delete ticket.prizeId; }
@@ -8685,6 +8686,7 @@ app.post("/chat/message", async (req, res) => {
     }
     const profile = await buildChatMemberProfile(req.body || {}, user);
     const message = createChatRoomMessage(profile, { text, replyTo: req.body?.replyTo });
+    if (room === defaultChatRoom) trackDailyQuest(user, "global_chat", message.id, { plus: /\bplus\b/i.test(text) });
     pushRoomMessage(room, message);
     return res.json({ ok: true, message });
   } catch (error) {
@@ -8849,7 +8851,7 @@ app.post("/support/report", async (req, res) => {
 
 app.post("/ai/generate-clothing", async (req, res) => {
   try {
-    await requireAdminUser(req);
+    const user = await requireAdminUser(req);
     const references = parseAIReferenceImages(
       req.body?.references,
       MAX_AI_CLOTHING_REFERENCE_IMAGES,
@@ -8901,6 +8903,7 @@ app.post("/ai/generate-clothing", async (req, res) => {
       });
     }
     const primary = outputs[0];
+    if (primary) trackDailyQuest(user, "tool_use", "ai-clothing-studio:" + primary.downloadFileName, { tool: "ai-clothing-studio" });
 
     return res.json({
       ok: true,
@@ -9122,6 +9125,7 @@ app.get("/ai/ugc/tasks/:taskId", async (req, res) => {
         savePersistentAIUGCHistory(user.id, item);
         syncAIUGCCommunityOwnerEngagement(user.id, item);
         rewardsEngine.recordActivity({ userId: user.id, sourceKey: `ai-generation:ugc:${taskId}`, action: "ai_generation", title: "AI UGC Studio", amount: rewardsEngine.getConfig().xp.aiGeneration, note: "Completed AI UGC generation", metadata: { taskId, studio: "ugc" }, limitKey: "aiGenerationsPerDay", xpMultiplier: getPaidXpMultiplier(membership) });
+        trackDailyQuest(user, "tool_use", "ugc-ai:" + taskId, { tool: "ugc-ai" });
         rewardsEngine.trackActivity({ userId: user.id, sourceKey: `ai-ugc-generation:${taskId}`, action: "ai_ugc_generation", title: "AI UGC generation", note: "Completed in AI UGC Studio", metadata: { taskId } });
       }
     }
@@ -9468,6 +9472,7 @@ app.post("/api/community-posts/:postId/comments", async (req, res) => {
     const href = `./community#post-${encodeURIComponent(post.id)}`;
     addCommunityNotification({ recipientId: post.authorId, actor: user, category: "comment", title: `${communityActorName(user)} commented on your post.`, href });
     if (parentComment) addCommunityNotification({ recipientId: parentComment.userId, actor: user, category: "reply", title: `${communityActorName(user)} replied to your comment.`, href });
+    trackDailyQuest(user, "creation_feedback", "post:" + post.id);
     rewardsEngine.trackActivity({ userId: user.id, sourceKey: `community-comment:${comment.id}`, action: "community_comment", title: "Community comment", note: "Joined a community conversation", metadata: { postId: post.id, commentId: comment.id } });
     return res.json({ ok: true, comment, commentCount: post.comments.length });
   } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not post this comment." }); }
@@ -9679,6 +9684,7 @@ app.get("/api/members/:userId", async (req, res) => {
     const user = await getAuthUserById(memberId);
     if (!user) return res.status(404).json({ error: "This member is unavailable." });
     const membership = getEffectiveMembership(user);
+    if (String(viewer?.id || "") === memberId) trackDailyQuest(user, "profile_view", "self");
     // A profile must stay public even if the rewards store is momentarily
     // unavailable during a restart; level display can safely fall back.
     let rewards = null;
@@ -9865,6 +9871,7 @@ app.post("/api/ugc/community/:taskId/view", async (req, res) => {
     if (!item) return res.status(404).json({ error: "This community model is not available." });
     const state = readAIUGCCommunityState(); const post = getAIUGCCommunityPost(state, String(item.id));
     post.views[String(user.id)] = post.views[String(user.id)] || new Date().toISOString(); writeAIUGCCommunityState(state);
+    trackDailyQuest(user, "community_view", String(item.id));
     return res.json({ ok: true, views: Object.keys(post.views).length });
   } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not record this view." }); }
 });
@@ -9888,6 +9895,8 @@ app.post("/api/ugc/community/:taskId/feedback", async (req, res) => {
     writeAIUGCCommunityState(state);
     const href = `./community#asset-${encodeURIComponent(taskId)}`;
     if (post.votes[String(user.id)] === "like") addCommunityNotification({ recipientId: item.creatorId, actor: user, category: "like", title: `${communityActorName(user)} liked your AI asset.`, href });
+    trackDailyQuest(user, "creation_feedback", taskId);
+    if (rating === 5) trackDailyQuest(user, "ugc_five_stars", taskId);
     if (rating) addCommunityNotification({ recipientId: item.creatorId, actor: user, category: "rating", title: `${communityActorName(user)} rated your AI asset ${rating} out of 5 stars.`, href });
     return res.json({ ok: true, vote: String(post.votes[String(user.id)] || ""), rating: Number(post.ratings[String(user.id)] || 0) });
   } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not save community feedback." }); }
@@ -10086,6 +10095,7 @@ app.get("/api/ugc/community/:taskId/model", async (req, res) => {
     const maxTriangles = item.assetType === "game" ? 15000 : 4000;
     const prepared = await prepareRobloxGLBDownload(modelBuffer, maxTriangles, item.assetType === "game" ? 4096 : 1024);
     assertGLBBinary(prepared.buffer);
+    if (item.allowPublicDownloads && !item.forSale) trackDailyQuest(await tryGetAuthenticatedUser(req), "ugc_preview", taskId);
     res.setHeader("Content-Type", "model/gltf-binary"); res.setHeader("Cache-Control", "private, max-age=300");
     return res.send(prepared.buffer);
   } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not load the community preview." }); }
@@ -10113,6 +10123,9 @@ app.get("/api/ugc/community/:taskId/download", async (req, res) => {
     const prepared = await prepareRobloxGLBDownload(modelBuffer, maxTriangles, item.assetType === "game" ? 4096 : 1024);
     assertGLBBinary(prepared.buffer);
     res.setHeader("Content-Type", "model/gltf-binary");
+    const viewer = await tryGetAuthenticatedUser(req);
+    trackDailyQuest(viewer, "public_ugc_download", taskId);
+    trackDailyQuest(viewer, "free_asset_download", `community:${taskId}`);
     res.setHeader("Content-Disposition", `attachment; filename="rblxtools-community-${taskId}.glb"`);
     return res.send(prepared.buffer);
   } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not load the community GLB." }); }
@@ -10366,6 +10379,7 @@ app.post("/ai/generate-thumbnail", async (req, res) => {
       console.warn("Could not save AI thumbnail history:", historyError.message);
     }
     rewardsEngine.recordActivity({ userId: user.id, sourceKey: `ai-generation:thumbnail:${historyItem?.id || downloadFileName}`, action: "ai_generation", title: "AI Thumbnail Studio", amount: rewardsEngine.getConfig().xp.aiGeneration, note: "Completed AI thumbnail generation", metadata: { historyId: historyItem?.id || null, studio: "thumbnail" }, limitKey: "aiGenerationsPerDay", xpMultiplier: getPaidXpMultiplier(membership) });
+    trackDailyQuest(user, "tool_use", "ai-media:" + (historyItem?.id || downloadFileName), { tool: "ai-media" });
     rewardsEngine.trackActivity({ userId: user.id, sourceKey: `ai-thumbnail-generation:${historyItem?.id || downloadFileName}`, action: "ai_thumbnail_generation", title: "AI thumbnail generation", note: "Completed in AI Thumbnail Studio", metadata: { historyId: historyItem?.id || null } });
     return res.json({
       ok: true,
@@ -12979,6 +12993,10 @@ app.post("/tool-activity", async (req, res) => {
       assetId: req.body?.assetId,
       preview: req.body?.preview,
     });
+    const questRequestId = cleanText(req.body?.requestId, 36);
+    if (toolKey === "background-changer" && activity?.id && /^[a-f0-9-]{36}$/i.test(questRequestId)) {
+      trackDailyQuest(user, "tool_use", toolKey + ":" + questRequestId, { tool: toolKey });
+    }
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     return res.json({
       ok: true,
@@ -13053,6 +13071,7 @@ app.get("/media", async (req, res) => {
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("Content-Disposition", `attachment; filename="${safeName}.${extension}"`);
       res.setHeader("X-Roblox-Media-Kind", selectedItem.resultKind || normalized.kind || "media");
+      trackDailyQuest(await tryGetAuthenticatedUser(req), "free_asset_download", "media:" + selectedItem.imageUrl);
 
       return res.send(imageFetch.buffer);
     }
@@ -13263,6 +13282,7 @@ app.post("/ugc-bake-glb", async (req, res) => {
       binary: true,
     });
 
+    trackDailyQuest(await tryGetAuthenticatedUser(req), "free_asset_download", "roblox:" + assetId);
     await safeIncrementDailyUsage();
     await emitToolActivityForRequest(req, "ugc-downloader", cleanText(req.body?.displayName || req.body?.username || "", displayNameLength));
 
@@ -13403,6 +13423,7 @@ async function handleAudioRequest(req, res) {
       if (download) {
         await safeIncrementDailyUsage();
         res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+        trackDailyQuest(await tryGetAuthenticatedUser(req), "free_asset_download", "audio:" + id);
       }
 
       res.setHeader("Content-Type", audioMime);
@@ -13523,6 +13544,7 @@ app.get("/ugc-obj", async (req, res) => {
     res.setHeader("Content-Disposition", `attachment; filename="rblxtools-ugc-${id}.obj"`);
     res.setHeader("X-Roblox-Mesh-Id", meshId);
     res.setHeader("X-Roblox-Mesh-Ids", meshIds.join(","));
+    trackDailyQuest(await tryGetAuthenticatedUser(req), "ugc_preview", "roblox:" + id);
 
     return res.send(meshObj);
   } catch (error) {
@@ -13912,6 +13934,7 @@ async function emitToolActivityForRequest(req, toolKey, fallbackDisplayName) {
         120
       ) || randomUUID();
       const membership = await resolveMembershipSnapshot(user).catch(() => null);
+      trackDailyQuest(user, "tool_use", `${normalizedToolKey}:${activityId}`, { tool: normalizedToolKey });
       rewardsEngine.recordActivity({
         userId: user.id,
         sourceKey: `tool-use:${normalizedToolKey}:${user.id}:${activityId}`,
@@ -14305,6 +14328,7 @@ io.on("connection", (socket) => {
       replyTo: payload.replyTo,
     });
 
+    if (currentRoom === defaultChatRoom) trackDailyQuest(authenticatedUser, "global_chat", message.id, { plus: /\bplus\b/i.test(message.text || "") });
     pushRoomMessage(currentRoom, message);
   });
 
@@ -14780,6 +14804,7 @@ app.post("/api/codes/:slug/votes/:codeId", async (req, res) => {
     if (typeof req.body?.worked !== "boolean") return res.status(400).json({ error: "Choose whether the code worked." });
     const summary = await codesPlatform.voteForCode(guide.game.id, req.params.codeId, user.id, req.body.worked);
     rewardsEngine.trackActivity({ userId: user.id, sourceKey: `code-vote:${guide.game.id}:${req.params.codeId}:${user.id}`, action: "code_vote", title: "Roblox code verified", note: "Voted on a Roblox game code", metadata: { game: guide.game.slug, worked: req.body.worked } });
+    if (req.body.worked) trackDailyQuest(user, "code_like", `${guide.game.id}:${req.params.codeId}`);
     return res.json({ ok: true, summary });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not save your vote." });
@@ -14794,6 +14819,7 @@ app.post("/api/codes/:slug/codes/:codeId/expiry-reports", async (req, res) => {
     const report = await codesPlatform.reportCodeExpired(guide.game.id, req.params.codeId, user);
     // The report store returns only a confirmation on older installs. A unique source id
     // is required for a history row, so refresh the member ledger only when available.
+    trackDailyQuest(user, "code_expiry_report", `${guide.game.id}:${req.params.codeId}`);
     if (report?.id) await createPendingPointTransaction({ userId: user.id, sourceType: "expired_code_report", sourceId: report.id, title: "Inactive code reported", points: REWARD_POINT_AWARDS.expired_code_report }).catch((error) => console.error("Could not create pending expiry-report transaction:", error.message));
     emitAccountTransactionUpdate(user.id);
     publishCodesUpdate();
@@ -14807,7 +14833,9 @@ app.post("/api/codes/:slug/view", async (req, res) => {
   try {
     const guide = await codesPlatform.getGame(req.params.slug);
     if (!guide) return res.status(404).json({ error: "Code post not found." });
-    return res.status(201).json({ ok: true, ...(await codesPlatform.recordView(guide.game.id, req.body?.visitorKey)) });
+    const result = await codesPlatform.recordView(guide.game.id, req.body?.visitorKey);
+    trackDailyQuest(await tryGetAuthenticatedUser(req), "game_code_view", String(guide.game.id));
+    return res.status(201).json({ ok: true, ...result });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not record this view." });
   }
@@ -15045,16 +15073,60 @@ app.patch("/admin/codes/expiry-reports/:id", async (req, res) => {
   }
 });
 
-const QUEST_EXPLORATION_PATHS = new Set(["/", "/clothing", "/ugc", "/media", "/audio", "/animations", "/robux-calculator", "/background-changer", "/ugc-ai", "/ai-media", "/game-codes", "/community", "/discord-bot", "/rewards"]);
+const QUEST_TOOL_ALIASES = new Map(Object.entries({
+  clothing: "template-downloader", "background-changer": "template-background-changer", ugc: "ugc-downloader",
+  media: "media-downloader", audio: "audio-downloader", animations: "animation-spoofer",
+  "ai-ugc": "ugc-ai", "thumbnail-ai": "ai-media",
+}));
+const QUEST_TOOLS = new Set(["template-downloader", "template-background-changer", "ugc-downloader", "media-downloader", "audio-downloader", "animation-spoofer", "robux-calculator", "ai-clothing-studio", "ugc-ai", "ai-media", "game-launcher"]);
+function questTool(value) {
+  const slug = String(value || "").split(/[?#]/, 1)[0].replace(/^\/+|\/+$/g, "").replace(/\.html$/i, "");
+  const tool = QUEST_TOOL_ALIASES.get(slug) || slug;
+  return QUEST_TOOLS.has(tool) ? tool : "";
+}
+function trackDailyQuest(user, action, id, metadata = {}) {
+  if (!user?.id || !id) return;
+  try {
+    const membership = getEffectiveMembership(user);
+    const questPlan = membership?.premiumActive ? membership.plan || "free" : "free";
+    rewardsEngine.trackActivity({ userId: user.id, action, questPlan, sourceKey: `daily-activity:${user.id}:${action}:${id}`, metadata: { id, ...metadata } });
+  } catch (error) { console.warn("Could not record daily quest activity:", error.message); }
+}
 app.post("/api/rewards/explore", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req);
-    const rawPath = String(req.body?.path || "").split("?")[0].replace(/\.html$/i, "") || "/";
-    if (!QUEST_EXPLORATION_PATHS.has(rawPath)) return res.status(400).json({ error: "That page does not count toward exploration quests." });
-    const result = rewardsEngine.trackActivity({ userId: user.id, sourceKey: `site-explore:${user.id}:${rawPath}:${getTodayDate()}`, action: "site_explore", title: "Explored RBLXTools", note: rawPath, metadata: { path: rawPath } });
-    return res.json({ ok: true, tracked: result.tracked });
+    const path = String(req.body?.path || "").split(/[?#]/, 1)[0].replace(/\.html$/i, "").replace(/\/$/, "");
+    const tool = questTool(path);
+    if (tool) trackDailyQuest(user, "tool_view", tool);
+    if (path === "/rewards") trackDailyQuest(user, "rewards_view", "rewards");
+    if (path === "/account-settings" || path === "/account-overview") trackDailyQuest(user, "profile_view", "self");
+    return res.json({ ok: true });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not record this page visit." });
+  }
+});
+
+app.post("/api/rewards/daily-activity", async (req, res) => {
+  try {
+    const user = await requireAuthenticatedUser(req);
+    const action = String(req.body?.action || "");
+    const tool = questTool(req.body?.tool);
+    const id = cleanText(req.body?.id, 120);
+    if (["tool_share", "tool_search", "tool_bookmark", "tutorial_watch"].includes(action) && tool) {
+      trackDailyQuest(user, action, tool);
+    } else if (action === "tool_use" && tool === "robux-calculator" && /^[a-f0-9-]{36}$/i.test(id)) {
+      trackDailyQuest(user, action, `${tool}:${id}`, { tool });
+    } else if (action === "nav_category" && ["tools", "ai tools", "more", "clothing", "ugc", "account", "earnings", "store", "player tools", "social"].includes(id)) {
+      trackDailyQuest(user, action, id);
+    } else if (action === "code_copy" && id) {
+      const guide = await codesPlatform.getGame(cleanText(req.body?.slug, 120));
+      const code = guide?.workingCodes?.find((entry) => String(entry.id) === id && entry.status === "working");
+      if (!code) return res.status(400).json({ error: "Only active codes count toward this quest." });
+      trackDailyQuest(user, action, `${guide.game.id}:${id}`);
+    } else return res.status(400).json({ error: "Unsupported quest activity." });
+    return res.json({ ok: true });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.message || "Could not record this quest activity." });
   }
 });
 
@@ -15062,7 +15134,8 @@ app.get("/rewards/overview", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req);
     res.setHeader("Cache-Control", "no-store, private, max-age=0");
-    const overview = rewardsEngine.getOverview(user.id);
+    const membership = getEffectiveMembership(user);
+    const overview = rewardsEngine.getOverview(user.id, membership?.premiumActive ? membership.plan : "free");
     return res.json({ ok: true, rewards: { ...overview, rblxtoolsCashCents: Math.max(0, Number(user.rblxtools_cash_cents) || 0) } });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not load rewards progress." });

@@ -1352,29 +1352,13 @@
     const TOKEN_KEY = "rblxtools_auth_token";
     const USER_KEY = "rblxtools_auth_user";
     const PROFILE_KEY = "rblxtools_profile_overview";
-    const SHOWCASE_INTERVAL_MS = 45000;
     const robloxIdInput = document.getElementById("robloxId");
-    const showcasePanel = document.getElementById("showcasePanel");
-    const showcaseViewport = document.getElementById("showcaseViewport");
-    const showcaseProgress = document.getElementById("showcaseProgress");
     let currentSlides = [];
     let currentSlideIndex = 0;
     let cachedActivityIdentity = null;
     const PLUS_STATUS_KEY = "rblxtools_plus_cache";
     let knownPlus = null;
-    let showcaseTimer = null;
-    let showcaseProgressTimer = null;
     let adminVerified = false;
-
-    const toolsData = [
-      { name: "Template Background Changer", desc: "Remove marks and restore a clean classic template background.", href: "./template-background-changer", plus: false, icon: "spark", tag: "Cleanup Tool", tone: "linear-gradient(180deg,#31506a,#1f2f42)" },
-      { name: "UGC Downloader", desc: "Download supported UGC accessory files for creator workflows.", href: "./ugc-downloader", plus: false, icon: "hat", tag: "UGC Tool", tone: "linear-gradient(180deg,#2a4a6c,#1e2f42)" },
-      { name: "Robux Calculator", desc: "Fast conversion math for Robux and pricing plans.", href: "./robux-calculator", plus: false, icon: "calc", tag: "Value Tool", tone: "linear-gradient(180deg,#3e5b35,#27391f)" },
-      { name: "Media Downloader", desc: "Pull supported media assets quickly.", href: "./media-downloader", plus: false, icon: "media", tag: "Media Tool", tone: "linear-gradient(180deg,#5a3b61,#32213a)" },
-      { name: "Audio Downloader", desc: "Fetch audio asset files from supported IDs.", href: "./audio-downloader", plus: false, icon: "audio", tag: "Audio Tool", tone: "linear-gradient(180deg,#6a3e3a,#3f2523)" },
-      { name: "Animation Spoofer", desc: "Premium animation utility for advanced workflows.", href: "./animation-spoofer", plus: true, icon: "rig", tag: "Plus Tool", tone: "linear-gradient(180deg,#3a456f,#212846)" }
-    ];
-    let activeToolIndex = 0;
 
     function normalizeIds(rawValue) { return String(rawValue || "").split(",").map((value) => value.trim()).filter(Boolean); }
     function getStoredToken() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (_e) { return ""; } }
@@ -1952,84 +1936,12 @@
       }
     }
 
-    function updateShowcaseProgress() {
-      if (!showcaseProgress) return;
-      showcaseProgress.style.width = "0%";
-      const start = Date.now();
-      if (showcaseProgressTimer) clearInterval(showcaseProgressTimer);
-      showcaseProgressTimer = setInterval(() => {
-        const elapsed = Date.now() - start;
-        const percent = Math.min(100, (elapsed / SHOWCASE_INTERVAL_MS) * 100);
-        showcaseProgress.style.width = percent + "%";
-        if (percent >= 100) clearInterval(showcaseProgressTimer);
-      }, 200);
-    }
-
-    function renderToolSlide() {
-      const tool = toolsData[activeToolIndex];
-      document.getElementById("slidePills").innerHTML = '<span class="tool-pill">Other Tool</span>' + (tool.plus ? '<span class="tool-pill plus"><span class="plus-word">Plus</span> Required</span>' : '<span class="tool-pill">Free Access</span>');
-      document.getElementById("slideName").textContent = tool.name;
-      document.getElementById("slideDesc").textContent = tool.desc;
-      document.getElementById("slideGlyph").innerHTML = getToolShowcaseIcon(tool.icon);
-      document.getElementById("slideTag").textContent = tool.tag;
-      document.getElementById("slideLogoPreview").style.background = tool.tone;
-    }
-
-    function animateToolSlide(nextIndex) {
-      if (nextIndex === activeToolIndex) return;
-      showcasePanel.classList.add("animating");
-      window.setTimeout(() => {
-        activeToolIndex = nextIndex;
-        renderToolSlide();
-        showcasePanel.classList.remove("animating");
-      }, 220);
-    }
-
-    function restartShowcaseTimer() {
-      if (showcaseTimer) clearInterval(showcaseTimer);
-      updateShowcaseProgress();
-      showcaseTimer = setInterval(() => {
-        animateToolSlide((activeToolIndex + 1) % toolsData.length);
-        updateShowcaseProgress();
-      }, SHOWCASE_INTERVAL_MS);
-    }
-
-    function goToTool(nextIndex) {
-      const normalizedIndex = (nextIndex + toolsData.length) % toolsData.length;
-      animateToolSlide(normalizedIndex);
-      restartShowcaseTimer();
-    }
-
-    function showPlusGate() { document.getElementById("plusGate").classList.add("open"); }
-    function hidePlusGate() { document.getElementById("plusGate").classList.remove("open"); }
-
-    async function openCurrentTool() {
-      const tool = toolsData[activeToolIndex];
-      if (!tool.plus) { window.location.href = tool.href; return; }
-      if (knownPlus === true) { window.location.href = tool.href; return; }
-      const hasPlus = await bootstrapPlusStatus();
-      if (hasPlus) { window.location.href = tool.href; return; }
-      showPlusGate();
-    }
-
-    document.getElementById("prevTool").addEventListener("click", () => goToTool(activeToolIndex - 1));
-    document.getElementById("nextTool").addEventListener("click", () => goToTool(activeToolIndex + 1));
-    document.getElementById("openTool").addEventListener("click", openCurrentTool);
-    document.getElementById("closeGate").addEventListener("click", hidePlusGate);
-    document.getElementById("plusGate").addEventListener("click", (e) => { if (e.target.id === "plusGate") hidePlusGate(); });
-    showcaseViewport.addEventListener("mouseenter", () => {
-      if (showcaseTimer) clearInterval(showcaseTimer);
-      if (showcaseProgressTimer) clearInterval(showcaseProgressTimer);
-    });
-    showcaseViewport.addEventListener("mouseleave", restartShowcaseTimer);
     document.getElementById("robloxId").addEventListener("keydown", function (event) {
       if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); generate(); }
     });
 
     async function initPage() {
       document.getElementById("result").innerHTML = buildDefaultPreview();
-      renderToolSlide();
-      restartShowcaseTimer();
       bootstrapPlusStatus();
       await ensureAdminAccess();
     }
