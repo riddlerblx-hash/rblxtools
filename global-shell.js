@@ -5665,6 +5665,7 @@
       var frame = document.createElement("iframe");
       frame.className = "rblx-route-frame";
       frame.title = "Page content";
+      frame.setAttribute("scrolling", "no");
       frame.setAttribute("data-rblx-content-frame", "");
       frame.setAttribute("data-rblx-frame-pending", "");
       frame.setAttribute("aria-hidden", "true");
@@ -5699,6 +5700,12 @@
     window.RBLXToolsShellNavigation = {
       navigate:navigate,
       hasFrame:() => Boolean(active || pending),
+      resize(frame, height) {
+        if (frame !== active && frame !== pending?.frame) return;
+        if (!Number.isFinite(height) || height <= 0) return;
+        var cssHeight = Math.ceil(height) + "px";
+        if (frame.style.height !== cssHeight) frame.style.height = cssHeight;
+      },
       ready(frame, href, title) {
         if (!pending || pending.frame !== frame) {
           if (active === frame) this.changed(frame, href, title, false);
@@ -5784,7 +5791,14 @@
     document.documentElement.setAttribute("data-rblx-framed-page", "");
     document.body.classList.add("rblx-shell-ready");
     var style = document.createElement("style");
-    style.textContent = "html[data-rblx-framed-page],html[data-rblx-framed-page] body{background:transparent!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important}html[data-rblx-framed-page] #rblxShellPage{margin:0!important;min-width:0;max-width:none!important}html[data-rblx-framed-page] #rblxShellPage > *{animation:none!important;will-change:auto!important}";
+    style.textContent = [
+      "html[data-rblx-framed-page],html[data-rblx-framed-page] body{background:transparent!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important}",
+      "html[data-rblx-framed-page] #rblxShellPage{display:flow-root;margin:0!important;min-width:0;max-width:none!important}",
+      "html[data-rblx-framed-page] #rblxShellPage,html[data-rblx-framed-page] #rblxShellPage *{font-family:var(--shell-font,Arial,Helvetica,sans-serif)!important}",
+      "html[data-rblx-framed-page] #rblxShellPage > *{animation:none!important;will-change:auto!important}",
+      "html[data-rblx-framed-page] #rblxShellPage :is(.page,.subscriptions-main,.screen,.workspace,.ugc-studio,.ugc-layout,.ugc-workspace){min-height:var(--rblx-frame-viewport,0px)!important}",
+      "html[data-rblx-framed-page] :is(.acct-modal,.code-submission-modal,.wheel-all-rewards-overlay){bottom:auto!important;top:var(--rblx-frame-scroll-offset,0px)!important;height:var(--rblx-frame-viewport,100vh)!important}",
+    ].join("\n");
     document.head.appendChild(style);
 
     if (parent.RBLXToolsAuthModal) window.RBLXToolsAuthModal = parent.RBLXToolsAuthModal;
@@ -5829,10 +5843,40 @@
       };
     });
 
+    function updateViewport() {
+      var top = Math.max(0, parent.document.querySelector(".rblx-shell-header")?.getBoundingClientRect().bottom || 0);
+      document.documentElement.style.setProperty("--rblx-frame-viewport", Math.max(280, parent.innerHeight - top) + "px");
+      document.documentElement.style.setProperty("--rblx-frame-scroll-offset", Math.max(0, top - frame.getBoundingClientRect().top) + "px");
+    }
+    var frameReady = false;
+    var measureFrameId = 0;
+    function measureFrame() {
+      if (!frameReady || measureFrameId) return;
+      measureFrameId = requestAnimationFrame(function () {
+        measureFrameId = 0;
+        router.resize(frame, Math.max(host.scrollHeight, host.getBoundingClientRect().bottom));
+      });
+    }
+    updateViewport();
+    parent.addEventListener("resize", updateViewport);
+    parent.addEventListener("scroll", updateViewport, { passive:true });
+    var resizeObserver = new ResizeObserver(measureFrame);
+    resizeObserver.observe(host);
+    window.addEventListener("pagehide", function () {
+      resizeObserver.disconnect();
+      parent.removeEventListener("resize", updateViewport);
+      parent.removeEventListener("scroll", updateViewport);
+      if (measureFrameId) cancelAnimationFrame(measureFrameId);
+    }, { once:true });
+
     function announceReady() {
       requestAnimationFrame(function () {
         var ready = window.RBLXToolsPageReady?.whenReady?.() || Promise.allSettled(window.RBLXToolsPendingPages || []);
-        ready.then(function () { router.ready(frame, location.href, document.title); });
+        ready.then(function () {
+          frameReady = true;
+          router.resize(frame, Math.max(host.scrollHeight, host.getBoundingClientRect().bottom));
+          router.ready(frame, location.href, document.title);
+        });
       });
     }
     announceReady();
@@ -7054,6 +7098,7 @@
         promo.innerHTML = offer.type === "token"
           ? buildAiTokenPromoMarkup(offer.pack)
           : buildMembershipPromoMarkup(offer.plan, document.body.classList.contains("rblx-home-page") ? "View" : "Try Now", showPromoBoxAd);
+        promo.setAttribute("data-rblx-promo-ready", "");
         applyProSaleStatus();
         if (showPromoBoxAd) mountAiTokenPromoAd(promo);
 

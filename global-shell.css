@@ -139,6 +139,12 @@ body.rblx-shell-ready {
   .rblx-shell-membership-gate-card { padding: 25px 20px; border-radius: 20px; }
 }
 
+.plus-card > .plus-promo:not([data-rblx-promo-ready]),
+.plus-card:has(> .plus-promo:not([data-rblx-promo-ready])),
+body.rblx-home-page .home-grid-top > .plus-card:not([data-rblx-promo-ready]) {
+  visibility: hidden !important;
+}
+
 .rblx-shell,
 .rblx-shell * {
   font-family: var(--shell-font) !important;
