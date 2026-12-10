@@ -5070,9 +5070,10 @@ body.rblx-home-page .home-grid-top > .plus-card.rblx-pro-promo {
     linear-gradient(180deg, rgba(17, 28, 47, .98), rgba(10, 17, 30, .99)) !important;
 }
 
-/* Keep page content flexible, but let the footer span the entire shell center column. */
+/* Fill the center column on short pages and keep the footer in normal flow. */
 .rblx-shell-center {
-  display: block !important;
+  display: flex !important;
+  flex-direction: column;
   width: 100% !important;
   min-width: 0 !important;
   box-sizing: border-box !important;
@@ -5083,7 +5084,18 @@ body.rblx-home-page .home-grid-top > .plus-card.rblx-pro-promo {
   min-width: 0 !important;
   max-width: none !important;
 }
+.rblx-shell-center > .rblx-shell-page {
+  flex: 1 0 auto;
+}
+
+/* The viewport-centered spinner needs its own space above the footer. */
+body:has(> .rblx-page-loading) .rblx-shell-center > .rblx-shell-page[data-rblx-content-pending] {
+  min-height: calc(100vh - var(--shell-measured-header-height, var(--shell-header-height)));
+  min-height: calc(100dvh - var(--shell-measured-header-height, var(--shell-header-height)));
+}
+
 body.rblx-shell-ready .rblx-shell-center > .rblx-shell-footer {
+  flex: none;
   display: block !important;
   width: 100% !important;
   min-width: 0 !important;
