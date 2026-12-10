@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script async src="/page-ready-v3.js"></script>
+  <script async src="/page-ready-v4.js"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Subscriptions & Pricing - RBLXTools</title>
@@ -2103,7 +2103,7 @@
       function openRblxToolsCheckout(item, params) {
         var search = new URLSearchParams(Object.assign({ item: item }, params || {}));
         if (window.RBLXToolsReferral) search.set("ref", window.RBLXToolsReferral.getCode() || "");
-        window.location.href = "./checkout?" + search.toString();
+        window.top.location.href = "./checkout?" + search.toString();
       }
 
       function applyPlanState(plan) {

@@ -5578,6 +5578,266 @@
     document.head.appendChild(link);
   }
 
+  function initPersistentPageNavigation() {
+    var host = document.getElementById("rblxShellPage");
+    if (!host) return;
+
+    var pagePaths = new Set([
+      "/", "/index", "/about-us", "/account-settings", "/payments-billing", "/promotions",
+      "/affiliate-marketing", "/quests-levels", "/rake-back", "/my-transactions", "/bot-dashboard",
+      "/ai-clothing-studio", "/ai-media", "/ai-thumbnail-studio", "/ai-tokens", "/ai-ugc-studio",
+      "/animation-spoofer", "/audio-downloader", "/codes", "/community", "/discord-bot",
+      "/game-codes", "/game-launcher", "/leaderboards", "/media-downloader", "/members",
+      "/privacy-policy", "/rewards", "/robux-calculator", "/site-settings", "/subscriptions",
+      "/template-background-changer", "/template-downloader", "/terms-and-conditions",
+      "/thumbnail-ai", "/ugc-ai", "/ugc-downloader", "/wheel-of-fortune"
+    ]);
+    var initial = new URL(location.href);
+    var active = null;
+    var pending = null;
+    var originalTitle = document.title;
+    var style = document.createElement("style");
+    style.textContent = [
+      "#rblxShellPage[data-rblx-frame-active] > [data-rblx-original-page] { display:none!important; }",
+      "#rblxShellPage:has(> .rblx-route-frame) { position:relative; }",
+      ".rblx-route-frame { display:block;width:100%;height:calc(100dvh - var(--rblx-route-top, 0px));min-height:300px;border:0;background:transparent; }",
+      "#rblxShellPage > .rblx-route-frame { animation:none!important;will-change:auto; } #rblxShellPage > .rblx-route-frame[data-rblx-frame-pending] { position:absolute!important;inset:0;opacity:0;pointer-events:none; }",
+    ].join("\n");
+    document.head.appendChild(style);
+
+    function pageKey(url) {
+      if (url.origin !== location.origin) return "";
+      var path = url.pathname.replace(/\.html$/, "").replace(/\/+$/, "") || "/";
+      if (path === "/index") return "/";
+      if (path === "/game-codes") return "/codes";
+      if (path === "/account" || path === "/account-overview") return "/account-settings";
+      return path;
+    }
+
+    function supported(url) {
+      var path = pageKey(url);
+      return pagePaths.has(path) || /^\/(?:codes|members)\/[A-Za-z0-9_-]+$/.test(path);
+    }
+
+    function setActiveLink(url) {
+      var selected = pageKey(url);
+      document.querySelectorAll(".rblx-shell-nav-link[href], .rblx-header-nav a[href]").forEach(function (link) {
+        var onPage = pageKey(new URL(link.href)) === selected;
+        if (link.classList.contains("rblx-shell-nav-link")) link.classList.toggle("is-active", onPage);
+        if (onPage) link.setAttribute("aria-current", "page");
+        else if (link.getAttribute("aria-current") === "page") link.removeAttribute("aria-current");
+      });
+    }
+
+    function cancelPending() {
+      if (!pending) return;
+      var request = pending;
+      pending = null;
+      clearTimeout(request.deadline);
+      request.frame.remove();
+      request.finish?.();
+    }
+
+    function restoreOriginal(url, push) {
+      cancelPending();
+      active?.remove();
+      active = null;
+      host.removeAttribute("data-rblx-frame-active");
+      document.title = originalTitle;
+      if (push) history.pushState({ rblxShellPage:true }, "", url.href);
+      setActiveLink(url);
+      closeMobilePanels();
+      window.scrollTo(0, 0);
+    }
+
+    function navigate(url, push = true) {
+      url = new URL(url, location.href);
+      if (!supported(url)) return false;
+      if (push && pageKey(url) === pageKey(new URL(location.href)) && url.search === location.search) return false;
+      if (pageKey(url) === pageKey(initial) && url.search === initial.search && url.hash === initial.hash) {
+        restoreOriginal(url, push);
+        return true;
+      }
+      cancelPending();
+      Array.from(host.children).forEach(function (child) {
+        if (!child.hasAttribute("data-rblx-content-frame")) child.setAttribute("data-rblx-original-page", "");
+      });
+      var frame = document.createElement("iframe");
+      frame.className = "rblx-route-frame";
+      frame.title = "Page content";
+      frame.setAttribute("data-rblx-content-frame", "");
+      frame.setAttribute("data-rblx-frame-pending", "");
+      frame.setAttribute("aria-hidden", "true");
+      frame.tabIndex = -1;
+      frame.style.setProperty("--rblx-route-top", Math.max(0, document.querySelector(".rblx-shell-header")?.getBoundingClientRect().bottom || 0) + "px");
+      var request = { frame:frame, url:url, push:push };
+      pending = request;
+      var ready = new Promise(function (resolve) { request.finish = resolve; });
+      if (window.RBLXToolsPageReady) window.RBLXToolsPageReady.until(ready);
+      else (window.RBLXToolsPendingPages ||= []).push(ready);
+      request.deadline = setTimeout(function () {
+        if (pending !== request) return;
+        cancelPending();
+        location.assign(url.href);
+      }, 12000);
+      frame.addEventListener("load", function () {
+        if (pending?.frame !== frame && active !== frame) return;
+        try {
+          var loaded = new URL(frame.contentWindow.location.href);
+          if (loaded.protocol.startsWith("http") && !supported(loaded)) {
+            cancelPending();
+            location.assign(loaded.href);
+          }
+        } catch (_error) {}
+      });
+      frame.src = url.href;
+      host.appendChild(frame);
+      closeMobilePanels();
+      return true;
+    }
+
+    window.RBLXToolsShellNavigation = {
+      navigate:navigate,
+      hasFrame:() => Boolean(active || pending),
+      ready(frame, href, title) {
+        if (!pending || pending.frame !== frame) {
+          if (active === frame) this.changed(frame, href, title, false);
+          return;
+        }
+        var request = pending;
+        var destination = new URL(href, request.url.href);
+        if (!supported(destination)) return;
+        pending = null;
+        clearTimeout(request.deadline);
+        active?.remove();
+        active = frame;
+        host.setAttribute("data-rblx-frame-active", "");
+        frame.removeAttribute("data-rblx-frame-pending");
+        frame.removeAttribute("aria-hidden");
+        frame.removeAttribute("tabindex");
+        frame.title = title || "Page content";
+        document.title = title || originalTitle;
+        if (request.push) history.pushState({ rblxShellPage:true }, "", destination.href);
+        else if (destination.href !== location.href) history.replaceState({ rblxShellPage:true }, "", destination.href);
+        setActiveLink(destination);
+        window.scrollTo(0, 0);
+        request.finish();
+      },
+      changed(frame, href, title, push) {
+        if (active !== frame) return;
+        var destination = new URL(href, location.href);
+        if (!supported(destination)) return;
+        if (destination.href !== location.href) {
+          history[push ? "pushState" : "replaceState"]({ rblxShellPage:true }, "", destination.href);
+        }
+        if (title) document.title = title;
+        setActiveLink(destination);
+      },
+    };
+
+    document.addEventListener("click", function (event) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      var link = event.target?.closest("a[href]");
+      if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+      if (navigate(link.href)) event.preventDefault();
+    });
+
+    window.addEventListener("popstate", function (event) {
+      if (!active && !pending && !event.state?.rblxShellPage) return;
+      var destination = new URL(location.href);
+      try {
+        if (!pending && active?.contentWindow.location.href === destination.href) return;
+      } catch (_error) {}
+      if (!navigate(destination, false)) location.reload();
+    });
+
+    window.addEventListener("resize", function () {
+      var headerBottom = Math.max(0, document.querySelector(".rblx-shell-header")?.getBoundingClientRect().bottom || 0);
+      [active, pending?.frame].forEach(function (frame) {
+        frame?.style.setProperty("--rblx-route-top", headerBottom + "px");
+      });
+    });
+  }
+
+  function getContentFrame() {
+    try {
+      var frame = window.frameElement;
+      return frame?.hasAttribute("data-rblx-content-frame") && window.parent.RBLXToolsShellNavigation ? frame : null;
+    } catch (_error) { return null; }
+  }
+
+  function initContentFrame(frame) {
+    var parent = window.parent;
+    var router = parent.RBLXToolsShellNavigation;
+    var userState = parent.__rblxShellState;
+    shellState.currentUser = userState?.currentUser || getImmediateUserState();
+    shellState.isAdmin = Boolean(userState?.isAdmin);
+
+    var host = document.createElement("div");
+    host.id = "rblxShellPage";
+    host.className = "rblx-shell-page";
+    Array.from(document.body.childNodes).forEach(function (node) {
+      if (node.nodeType === 1 && (node.tagName === "SCRIPT" || node.hasAttribute("data-rblx-shell-overlay"))) return;
+      host.appendChild(node);
+    });
+    document.body.prepend(host);
+    document.documentElement.setAttribute("data-rblx-framed-page", "");
+    document.body.classList.add("rblx-shell-ready");
+    var style = document.createElement("style");
+    style.textContent = "html[data-rblx-framed-page],html[data-rblx-framed-page] body{background:transparent!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important}html[data-rblx-framed-page] #rblxShellPage{margin:0!important;min-width:0;max-width:none!important}html[data-rblx-framed-page] #rblxShellPage > *{animation:none!important;will-change:auto!important}";
+    document.head.appendChild(style);
+
+    if (parent.RBLXToolsAuthModal) window.RBLXToolsAuthModal = parent.RBLXToolsAuthModal;
+    if (parent.RBLXToolsAuth?.open) window.RBLXToolsAuth.open = parent.RBLXToolsAuth.open;
+    var applyTheme = window.RBLXToolsTheme.apply;
+    window.RBLXToolsTheme.apply = function (theme, options) {
+      var result = applyTheme(theme, options);
+      parent.RBLXToolsTheme?.apply(theme, options);
+      return result;
+    };
+    promotePageOverlays(host);
+    removePageFaqs(host);
+    initFaqAccordions();
+    initSharedToolStyles();
+    initMembershipPromoRotation();
+    initInstantInfoTooltips();
+    initProfileOverlay();
+    initFastImageLoading();
+    initAnimationMembershipGate();
+    initLoginRequiredNavigation();
+    initSharedToolBannerAd();
+    initSharedToolHeaderBannerAd();
+    initSharedToolShowcase();
+    initSharedToolActivityFeed();
+    initSharedToolStats();
+
+    document.addEventListener("click", function (event) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      var link = event.target?.closest("a[href]");
+      if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+      var url = new URL(link.href);
+      if (!/^https?:$/.test(url.protocol) || (url.origin === location.origin && url.pathname === location.pathname && url.search === location.search)) return;
+      event.preventDefault();
+      if (!router.navigate(url.href)) parent.location.assign(url.href);
+    });
+
+    var replaceFrameState = history.replaceState.bind(history);
+    ["pushState", "replaceState"].forEach(function (method) {
+      history[method] = function (state, title, url) {
+        replaceFrameState(state, title, url);
+        router.changed(frame, location.href, document.title, method === "pushState");
+      };
+    });
+
+    function announceReady() {
+      requestAnimationFrame(function () {
+        var ready = window.RBLXToolsPageReady?.whenReady?.() || Promise.allSettled(window.RBLXToolsPendingPages || []);
+        ready.then(function () { router.ready(frame, location.href, document.title); });
+      });
+    }
+    announceReady();
+  }
+
   function initFastShellNavigation() {
     // Native document navigation still leaves the outgoing shell visible while the browser waits.
     // Same-document account and Codes navigation manages its own content readiness.
@@ -7047,34 +7307,74 @@
     var savedView = "";
     try { savedView = window.localStorage.getItem(panelPreferenceKey) || ""; } catch (_error) {}
     show(savedView === "chat" ? "chat" : "quests");
+    document.addEventListener("rblxtools-session-ready", function () { if (quests && !quests.hidden) loadShellQuests(); });
   }
 
   async function loadShellQuests() {
     var panel = document.getElementById("rblxShellQuestsPanel");
-    var currentUser = shellState.currentUser || {};
-    if (!panel || panel.dataset.loaded === "true") return;
-    if (!currentUser.loggedIn || !currentUser.userId) { panel.innerHTML = ""; return; }
-    try {
-      var response = await fetch(API_BASE + "/rewards/overview", { credentials: "include", cache: "no-store", headers: { Authorization: "Bearer " + getToken() } });
-      var payload = await response.json().catch(function () { return null; });
-      if (!response.ok || !payload || !payload.rewards) throw new Error("Could not load quests.");
+    var userId = shellState.currentUser?.loggedIn ? shellState.currentUser.userId : "";
+    if (!panel) return;
+    if (!userId) {
+      panel.replaceChildren();
+      delete panel.dataset.questUser;
+      delete panel.dataset.loading;
+      delete panel.dataset.questLoadedAt;
+      return;
+    }
+    if (panel.dataset.questUser === userId && (panel.dataset.loading === "true" || Date.now() - Number(panel.dataset.questLoadedAt || 0) < 45000)) return;
+    if (panel.dataset.questUser !== userId) { panel.replaceChildren(); delete panel.dataset.questLoadedAt; }
+    panel.dataset.questUser = userId;
+    panel.dataset.loading = "true";
+    function render(questGroups) {
       var groups = [{ key: "global", label: "Global" }, { key: "daily", label: "Daily" }, { key: "weekly", label: "Weekly" }, { key: "monthly", label: "Monthly" }];
       var renderQuest = function (quest) {
         var progress = Math.min(Number(quest.target || 0), Number(quest.progress || 0));
         return '<article class="rblx-shell-quest' + (quest.completed ? ' is-complete' : '') + '"><strong>' + escapeHtml(quest.title || "Quest") + '</strong><span>' + escapeHtml(quest.description || "Complete this quest to earn XP.") + '</span><div><b>' + progress.toLocaleString() + ' / ' + Number(quest.target || 0).toLocaleString() + '</b><em>' + (quest.completed ? 'Done' : '+' + Number(quest.xp || 0) + ' XP') + '</em></div></article>';
       };
       var sections = groups.map(function (group) {
-        var quests = Array.isArray(payload.rewards.quests && payload.rewards.quests[group.key]) ? payload.rewards.quests[group.key].slice(0, group.key === "global" ? 1 : 3) : [];
+        var quests = Array.isArray(questGroups?.[group.key]) ? questGroups[group.key].slice(0, group.key === "global" ? 1 : 3) : [];
         return '<section class="rblx-shell-quest-group"><h3>' + group.label + '</h3><div class="rblx-shell-quests-list">' + (quests.length ? quests.map(renderQuest).join('') : '<div class="rblx-shell-quests-empty">No quests available.</div>') + '</div></section>';
       }).join("");
-      panel.innerHTML = sections + '<a class="rblx-shell-quests-link" href="./quests-levels">More quests</a>';
-      panel.dataset.loaded = "true";
+      var markup = sections + '<a class="rblx-shell-quests-link" href="./quests-levels">More quests</a>';
+      if (panel.rblxQuestMarkup !== markup || !panel.firstElementChild) panel.innerHTML = markup;
+      panel.rblxQuestMarkup = markup;
+    }
+    var key = "rblxtools-shell-quests:" + userId;
+    var cached;
+    try { cached = JSON.parse(sessionStorage.getItem(key) || "null"); } catch (_error) {}
+    try {
+      if (cached?.quests && Date.now() - cached.savedAt < 300000) {
+        render(cached.quests);
+        if (Date.now() - cached.savedAt < 45000) { panel.dataset.questLoadedAt = String(cached.savedAt); return; }
+      }
+      var response = await fetch(API_BASE + "/rewards/overview", { credentials:"include", cache:"no-store", headers:{ Authorization:"Bearer " + getToken() } });
+      var payload = await response.json().catch(function () { return null; });
+      if (panel.dataset.questUser !== userId) return;
+      if (!response.ok || !payload?.rewards) throw Error("Could not load quests.");
+      var quests = payload.rewards.quests || {};
+      render(quests);
+      panel.dataset.questLoadedAt = String(Date.now());
+      try { sessionStorage.setItem(key, JSON.stringify({ savedAt:Date.now(), quests:quests })); } catch (_error) {}
     } catch (_error) {
-      panel.innerHTML = "";
+      if (panel.dataset.questUser === userId && !panel.rblxQuestMarkup) panel.replaceChildren();
+    } finally {
+      if (panel.dataset.questUser === userId) delete panel.dataset.loading;
     }
   }
 
+  function initSharedToolStyles() {
+    var forcedToolActionStyle = document.createElement("style");
+    forcedToolActionStyle.textContent = '@keyframes rblxFetchActionPulse{0%,100%{transform:translateY(0) scale(1);box-shadow:0 10px 24px rgba(20,206,101,.34),0 0 0 0 rgba(61,234,125,.26)}50%{transform:translateY(-2px) scale(1.018);box-shadow:0 16px 34px rgba(20,206,101,.52),0 0 0 6px rgba(61,234,125,0)}}.rblx-forced-fetch-action{border-color:rgba(152,255,185,.95)!important;background:linear-gradient(135deg,#3ae486,#11904a)!important;color:#f5fff8!important;animation:rblxFetchActionPulse 2.15s ease-in-out infinite!important}.rblx-shell-renewal-notice [data-shell-renew-membership]{border:1px solid rgba(166,255,193,.9)!important;border-style:solid!important;outline:0!important;background:linear-gradient(135deg,#32db7b,#159c50)!important;color:#f4fff7!important;box-shadow:0 8px 20px rgba(21,210,105,.38)!important}.rblx-shell-renewal-notice [data-shell-renewal-decline]{border:1px solid rgba(255,119,128,.72)!important;border-style:solid!important;outline:0!important;background:linear-gradient(135deg,#d93c4b,#941f31)!important;color:#fff4f5!important;box-shadow:0 8px 18px rgba(198,39,57,.22)!important}.rblx-shell-renewal-notice [data-shell-renewal-dismiss]{border:1px dashed rgba(235,240,248,.58)!important;outline:0!important;background:transparent!important;color:#e6eaf2!important;box-shadow:none!important}html[data-rblx-theme] #rblxShellPage :is(.balance,.goal,.reward,.feature,.art,.art span,.tabs,.modal-card,.modal-art,.modal-copy,.points-chart,.points-chart-item,.cash-conversion,.modal-options,.goal-controls select){border-color:color-mix(in srgb,var(--rblx-theme-accent) 46%,rgba(255,255,255,.16))!important;background:radial-gradient(circle at 88% 0,color-mix(in srgb,var(--rblx-theme-accent-2) 14%,transparent),transparent 38%),linear-gradient(145deg,var(--rblx-theme-surface),var(--rblx-theme-surface-2))!important;color:#f5f7fb!important;box-shadow:none!important}html[data-rblx-theme] #rblxShellPage :is(.pill,.modal-options button,.goal-box,.modal button.action,.close){border-color:color-mix(in srgb,var(--rblx-theme-accent) 58%,rgba(255,255,255,.16))!important;background:color-mix(in srgb,var(--rblx-theme-accent) 18%,var(--rblx-theme-surface-2))!important;color:#f5f7fb!important}body.rblx-dedicated-account-page #rbtools-account-overview :is(.acct-tab-panel,.acct-block,.acct-referral-content,.acct-transactions,.acct-bot-dashboard){overflow:visible!important;clip-path:none!important;mask-image:none!important;contain:none!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment{gap:4px!important;padding:4px!important;overflow:visible!important;border:1px solid color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 56%,rgba(255,255,255,.17))!important;border-radius:11px!important;background:var(--rblx-theme-surface-2,#0d1628)!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage #ugcInputModeSegment{grid-template-columns:repeat(3,minmax(0,1fr))!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment button{min-height:34px!important;border:1px solid transparent!important;border-radius:7px!important;background:transparent!important;color:#b9c8dc!important;box-shadow:none!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment button.is-active{border-color:var(--rblx-theme-accent-2,#6ba8ff)!important;background:linear-gradient(135deg,color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 36%,transparent),color-mix(in srgb,var(--rblx-theme-accent-2,#8bd8ff) 19%,transparent))!important;color:#fff!important;box-shadow:inset 0 -2px 0 var(--rblx-theme-accent-2,#6ba8ff),0 5px 14px color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 20%,transparent)!important}';
+    document.head.appendChild(forcedToolActionStyle);
+    forcedToolActionStyle.textContent += 'html[data-rblx-theme="original"] #rblxShellPage :is(.hero h1 span:last-child,.rblx-title span:last-child,.rblx-page-title span:last-child,#roblox-ugc-title span:last-child,.rblx-cleaner-title span:last-child,.tool-card-title span:last-child,.promo-card h2 span:last-child),html:not([data-rblx-theme]) #rblxShellPage :is(.hero h1 span:last-child,.rblx-title span:last-child,.rblx-page-title span:last-child,#roblox-ugc-title span:last-child,.rblx-cleaner-title span:last-child,.tool-card-title span:last-child,.promo-card h2 span:last-child){color:#ff3e4f!important;-webkit-text-fill-color:#ff3e4f!important;background:none!important;text-shadow:0 8px 22px rgba(255,62,79,.24)!important}#rblxShellPage .rblx-tool-meta-hidden :is(.metaPill,.rblx-meta-pill){display:none!important}#rblxShellPage #actionRow :is(#statsForNerdsBtn,.rblx-tool-stats-toggle),#rblxShellPage .rblx-result-actions .rblx-tool-stats-toggle{order:9!important;margin-left:6px!important}';
+    forcedToolActionStyle.textContent += 'body[data-tool-report="Background Changer"] #rblxShellPage .rblx-cleaner-title.tool-card-title span:last-child{color:#f8fbff!important;-webkit-text-fill-color:#f8fbff!important;text-shadow:none!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-card{border-color:rgba(94,167,255,.38)!important;background:radial-gradient(circle at 94% 4%,rgba(83,177,255,.12),transparent 30%),linear-gradient(145deg,#162841,#0e192b)!important;box-shadow:0 16px 34px rgba(0,0,0,.22),inset 0 1px rgba(255,255,255,.05)!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-kicker{border-color:rgba(119,191,255,.38)!important;background:rgba(69,142,220,.15)!important;color:#dceeff!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-btn{border-color:rgba(105,180,255,.48)!important;background:rgba(44,104,167,.24)!important;box-shadow:none!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-copy-btn{border-color:rgba(105,180,255,.5)!important;background:linear-gradient(135deg,#285b92,#173e68)!important;box-shadow:none!important}';
+    /* Tool-page shares intentionally use one compact clothing-style surface. */
+    forcedToolActionStyle.textContent += 'body[data-tool-report] #rblxShellPage .share-card{border-color:rgba(94,139,224,.30)!important;background:radial-gradient(circle at top right,rgba(60,103,174,.13),transparent 32%),linear-gradient(180deg,rgba(21,34,57,.97),rgba(10,17,30,.98))!important;box-shadow:0 16px 34px rgba(0,0,0,.18),inset 0 1px rgba(255,255,255,.04)!important}body[data-tool-report] #rblxShellPage .share-kicker{display:none!important}body[data-tool-report] #rblxShellPage .share-card h3{margin-top:0!important}body[data-tool-report] #rblxShellPage .share-btn{border-color:rgba(94,167,255,.68)!important;background:rgba(24,62,105,.72)!important;box-shadow:none!important}body[data-tool-report] #rblxShellPage .share-copy-btn{border:0!important;background:#19395d!important;box-shadow:none!important}';
+  }
+
   function initShell() {
+    var frame = getContentFrame();
+    if (frame) { initContentFrame(frame); return; }
     var favicon = document.querySelector('link[rel="icon"]') || document.createElement("link");
     favicon.rel = "icon";
     favicon.type = "image/png";
@@ -7185,21 +7485,20 @@
         closeRetentionOffer();
       }
     });
-    // Account pages are always normal same-tab navigation. This also prevents
-    // embedded browser shells from treating a profile-menu link as a popup.
+    // Account links use the current account controller when possible, then the shared page boundary.
     document.addEventListener("click", function (event) {
       var accountLink = event.target && event.target.closest ? event.target.closest("[data-shell-account-page]") : null;
-      if (!accountLink) return;
+      if (!accountLink || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       try {
         var destination = new URL(accountLink.href, window.location.href);
-        if (destination.origin === window.location.origin && window.RBLXToolsAccount && typeof window.RBLXToolsAccount.navigate === "function" && window.RBLXToolsAccount.navigate(destination.pathname)) {
+        if (destination.origin === window.location.origin && !window.RBLXToolsShellNavigation?.hasFrame() && window.RBLXToolsAccount && typeof window.RBLXToolsAccount.navigate === "function" && window.RBLXToolsAccount.navigate(destination.pathname)) {
           var accountMenu = accountLink.closest(".rblx-shell-profile-menu");
           if (accountMenu) accountMenu.removeAttribute("open");
           return;
         }
       } catch (_error) {}
-      window.location.assign(accountLink.href);
+      if (accountLink.href !== location.href && !window.RBLXToolsShellNavigation?.navigate(accountLink.href)) window.location.assign(accountLink.href);
     });
     // Header menus are lightweight overlays, not persistent panels. Keep only
     // the menu the member is interacting with open and dismiss them on any
@@ -7242,13 +7541,7 @@
     initSharedToolShowcase();
     initSharedToolActivityFeed();
     initSharedToolStats();
-    var forcedToolActionStyle = document.createElement("style");
-    forcedToolActionStyle.textContent = '@keyframes rblxFetchActionPulse{0%,100%{transform:translateY(0) scale(1);box-shadow:0 10px 24px rgba(20,206,101,.34),0 0 0 0 rgba(61,234,125,.26)}50%{transform:translateY(-2px) scale(1.018);box-shadow:0 16px 34px rgba(20,206,101,.52),0 0 0 6px rgba(61,234,125,0)}}.rblx-forced-fetch-action{border-color:rgba(152,255,185,.95)!important;background:linear-gradient(135deg,#3ae486,#11904a)!important;color:#f5fff8!important;animation:rblxFetchActionPulse 2.15s ease-in-out infinite!important}.rblx-shell-renewal-notice [data-shell-renew-membership]{border:1px solid rgba(166,255,193,.9)!important;border-style:solid!important;outline:0!important;background:linear-gradient(135deg,#32db7b,#159c50)!important;color:#f4fff7!important;box-shadow:0 8px 20px rgba(21,210,105,.38)!important}.rblx-shell-renewal-notice [data-shell-renewal-decline]{border:1px solid rgba(255,119,128,.72)!important;border-style:solid!important;outline:0!important;background:linear-gradient(135deg,#d93c4b,#941f31)!important;color:#fff4f5!important;box-shadow:0 8px 18px rgba(198,39,57,.22)!important}.rblx-shell-renewal-notice [data-shell-renewal-dismiss]{border:1px dashed rgba(235,240,248,.58)!important;outline:0!important;background:transparent!important;color:#e6eaf2!important;box-shadow:none!important}html[data-rblx-theme] #rblxShellPage :is(.balance,.goal,.reward,.feature,.art,.art span,.tabs,.modal-card,.modal-art,.modal-copy,.points-chart,.points-chart-item,.cash-conversion,.modal-options,.goal-controls select){border-color:color-mix(in srgb,var(--rblx-theme-accent) 46%,rgba(255,255,255,.16))!important;background:radial-gradient(circle at 88% 0,color-mix(in srgb,var(--rblx-theme-accent-2) 14%,transparent),transparent 38%),linear-gradient(145deg,var(--rblx-theme-surface),var(--rblx-theme-surface-2))!important;color:#f5f7fb!important;box-shadow:none!important}html[data-rblx-theme] #rblxShellPage :is(.pill,.modal-options button,.goal-box,.modal button.action,.close){border-color:color-mix(in srgb,var(--rblx-theme-accent) 58%,rgba(255,255,255,.16))!important;background:color-mix(in srgb,var(--rblx-theme-accent) 18%,var(--rblx-theme-surface-2))!important;color:#f5f7fb!important}body.rblx-dedicated-account-page #rbtools-account-overview :is(.acct-tab-panel,.acct-block,.acct-referral-content,.acct-transactions,.acct-bot-dashboard){overflow:visible!important;clip-path:none!important;mask-image:none!important;contain:none!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment{gap:4px!important;padding:4px!important;overflow:visible!important;border:1px solid color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 56%,rgba(255,255,255,.17))!important;border-radius:11px!important;background:var(--rblx-theme-surface-2,#0d1628)!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage #ugcInputModeSegment{grid-template-columns:repeat(3,minmax(0,1fr))!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment button{min-height:34px!important;border:1px solid transparent!important;border-radius:7px!important;background:transparent!important;color:#b9c8dc!important;box-shadow:none!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment button.is-active{border-color:var(--rblx-theme-accent-2,#6ba8ff)!important;background:linear-gradient(135deg,color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 36%,transparent),color-mix(in srgb,var(--rblx-theme-accent-2,#8bd8ff) 19%,transparent))!important;color:#fff!important;box-shadow:inset 0 -2px 0 var(--rblx-theme-accent-2,#6ba8ff),0 5px 14px color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 20%,transparent)!important}';
-    document.head.appendChild(forcedToolActionStyle);
-    forcedToolActionStyle.textContent += 'html[data-rblx-theme="original"] #rblxShellPage :is(.hero h1 span:last-child,.rblx-title span:last-child,.rblx-page-title span:last-child,#roblox-ugc-title span:last-child,.rblx-cleaner-title span:last-child,.tool-card-title span:last-child,.promo-card h2 span:last-child),html:not([data-rblx-theme]) #rblxShellPage :is(.hero h1 span:last-child,.rblx-title span:last-child,.rblx-page-title span:last-child,#roblox-ugc-title span:last-child,.rblx-cleaner-title span:last-child,.tool-card-title span:last-child,.promo-card h2 span:last-child){color:#ff3e4f!important;-webkit-text-fill-color:#ff3e4f!important;background:none!important;text-shadow:0 8px 22px rgba(255,62,79,.24)!important}#rblxShellPage .rblx-tool-meta-hidden :is(.metaPill,.rblx-meta-pill){display:none!important}#rblxShellPage #actionRow :is(#statsForNerdsBtn,.rblx-tool-stats-toggle),#rblxShellPage .rblx-result-actions .rblx-tool-stats-toggle{order:9!important;margin-left:6px!important}';
-    forcedToolActionStyle.textContent += 'body[data-tool-report="Background Changer"] #rblxShellPage .rblx-cleaner-title.tool-card-title span:last-child{color:#f8fbff!important;-webkit-text-fill-color:#f8fbff!important;text-shadow:none!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-card{border-color:rgba(94,167,255,.38)!important;background:radial-gradient(circle at 94% 4%,rgba(83,177,255,.12),transparent 30%),linear-gradient(145deg,#162841,#0e192b)!important;box-shadow:0 16px 34px rgba(0,0,0,.22),inset 0 1px rgba(255,255,255,.05)!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-kicker{border-color:rgba(119,191,255,.38)!important;background:rgba(69,142,220,.15)!important;color:#dceeff!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-btn{border-color:rgba(105,180,255,.48)!important;background:rgba(44,104,167,.24)!important;box-shadow:none!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-copy-btn{border-color:rgba(105,180,255,.5)!important;background:linear-gradient(135deg,#285b92,#173e68)!important;box-shadow:none!important}';
-    /* Tool-page shares intentionally use one compact clothing-style surface. */
-    forcedToolActionStyle.textContent += 'body[data-tool-report] #rblxShellPage .share-card{border-color:rgba(94,139,224,.30)!important;background:radial-gradient(circle at top right,rgba(60,103,174,.13),transparent 32%),linear-gradient(180deg,rgba(21,34,57,.97),rgba(10,17,30,.98))!important;box-shadow:0 16px 34px rgba(0,0,0,.18),inset 0 1px rgba(255,255,255,.04)!important}body[data-tool-report] #rblxShellPage .share-kicker{display:none!important}body[data-tool-report] #rblxShellPage .share-card h3{margin-top:0!important}body[data-tool-report] #rblxShellPage .share-btn{border-color:rgba(94,167,255,.68)!important;background:rgba(24,62,105,.72)!important;box-shadow:none!important}body[data-tool-report] #rblxShellPage .share-copy-btn{border:0!important;background:#19395d!important;box-shadow:none!important}';
+    initSharedToolStyles();
     function enforceRenewalNoticeActionStyles() {
       var renewalActions = [
         ['[data-shell-renew-membership]', { border: '1px solid rgba(166,255,193,.9)', background: 'linear-gradient(135deg,#32db7b,#159c50)', color: '#f4fff7', 'box-shadow': '0 8px 20px rgba(21,210,105,.38)', outline: '0' }],
@@ -7352,6 +7645,7 @@
       logoutCurrentUser();
     });
     initToggles();
+    initPersistentPageNavigation();
     initFastShellNavigation();
     initFastImageLoading();
     initRightPanel();
