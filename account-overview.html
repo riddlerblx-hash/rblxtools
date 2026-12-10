@@ -1285,21 +1285,23 @@
     #rbtools-account-overview .acct-bot-command-card { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px 10px; align-items:start; padding:12px 13px; border:1px solid rgba(118,169,255,.18); border-radius:10px; background:rgba(5,15,31,.46); }
     #rbtools-account-overview .acct-bot-command-card code { color:#91eee5; font-size:12px; font-weight:800; }
     #rbtools-account-overview .acct-bot-command-card small { grid-column:1/-1; color:#b4c4da; line-height:1.45; }
-    #rbtools-account-overview .acct-bot-command-card .acct-bot-command-switch { display:inline-flex; align-items:center; gap:6px; min-width:0; min-height:24px; padding:0; border:0!important; background:none!important; box-shadow:none!important; color:#b4c4da; font:inherit; font-size:11px; font-weight:800; cursor:pointer; }
+    #rbtools-account-overview .acct-bot-command-card .acct-bot-command-switch { position:relative; display:inline-flex; align-items:center; gap:6px; min-height:24px; color:#b4c4da; font-size:11px; font-weight:800; cursor:pointer; }
+    #rbtools-account-overview .acct-bot-command-switch input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:inherit; }
+    #rbtools-account-overview .acct-bot-paid-icon { display:inline-grid; place-items:center; width:16px; height:16px; margin-left:5px; border:1px solid #78b8f8; border-radius:5px; background:#1c4872; color:#e6f5ff; font-size:13px; font-weight:900; line-height:1; vertical-align:middle; }
+    #rbtools-account-overview .acct-bot-paid-requirement { color:#ff9ba6; font-weight:800; }
     #rbtools-account-overview .acct-bot-switch-state { min-width:17px; text-align:left; }
     #rbtools-account-overview .acct-bot-switch-track { position:relative; width:34px; height:19px; border:1px solid #526481; border-radius:999px; background:#24354d; transition:background .16s ease,border-color .16s ease; }
     #rbtools-account-overview .acct-bot-switch-track::after { content:""; position:absolute; top:2px; left:2px; width:13px; height:13px; border-radius:50%; background:#d7e2f5; transition:transform .16s ease; }
-    #rbtools-account-overview .acct-bot-command-switch[aria-checked="true"] .acct-bot-switch-track { background:#157d56; border-color:#35c887; }
-    #rbtools-account-overview .acct-bot-command-switch[aria-checked="true"] .acct-bot-switch-track::after { transform:translateX(15px); background:#edfff5; }
-    #rbtools-account-overview .acct-bot-command-switch:disabled { opacity:.65; cursor:default; }
-    #rbtools-account-overview :is(.acct-bot-command-switch,.acct-bot-license-copy):focus-visible { outline:2px solid #91eee5; outline-offset:3px; }
+    #rbtools-account-overview .acct-bot-command-switch input:checked ~ .acct-bot-switch-track { background:#157d56; border-color:#35c887; }
+    #rbtools-account-overview .acct-bot-command-switch input:checked ~ .acct-bot-switch-track::after { transform:translateX(15px); background:#edfff5; }
+    #rbtools-account-overview .acct-bot-command-switch:has(input:disabled) { opacity:.65; cursor:default; }
+    #rbtools-account-overview :is(.acct-bot-command-switch:has(input:focus-visible),.acct-bot-license-copy:focus-visible) { outline:2px solid #91eee5; outline-offset:3px; }
     #rbtools-account-overview .acct-bot-license-row { display:flex; align-items:center; gap:6px; margin-top:2px; }
     #rbtools-account-overview .acct-bot-license-row strong { margin:0; }
     #rbtools-account-overview .acct-bot-license-copy { display:inline-grid; place-items:center; flex:0 0 32px; width:32px; height:32px; padding:0; border:1px solid transparent; border-radius:8px; color:#c7ddfb; background:transparent; cursor:pointer; }
     #rbtools-account-overview .acct-bot-license-copy:hover { border-color:#4d6c91; background:#1b2f49; }
     #rbtools-account-overview .acct-bot-license-copy svg { width:16px; height:16px; }
     #rbtools-account-overview .acct-bot-license-expiry { display:block; margin-top:4px; color:#a7b9d4; font-size:12px; }
-    #rbtools-account-overview .acct-bot-command-hint { margin:0 0 10px; color:#b4c4da; font-size:12px; }
     #rbtools-account-overview .acct-bot-dashboard .acct-status:empty { display:none; }
     @media(max-width:900px){#rbtools-account-overview .acct-bot-command-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
     @media(max-width:560px){#rbtools-account-overview .acct-bot-command-grid{grid-template-columns:1fr;}}
@@ -1837,8 +1839,7 @@
                       <div class="acct-bot-metrics"><div><span>Plan</span><strong id="acctBotMode">Locked</strong></div><div><span>License</span><span class="acct-bot-license-row"><strong id="acctBotUses">Not active</strong><button id="acctBotCopyLicense" class="acct-bot-license-copy" type="button" aria-label="Copy license key" title="Copy license key" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/><rect x="9" y="2" width="6" height="4" rx="1"/></svg></button></span><small id="acctBotLicenseExpiry" class="acct-bot-license-expiry"></small></div><div><span>Server</span><strong id="acctBotServer">Not connected</strong></div></div>
                       <section class="acct-bot-command-section" aria-labelledby="acctBotCommandsHeading">
                         <h4 id="acctBotCommandsHeading">Server commands</h4>
-                        <p id="acctBotCommandHint" class="acct-bot-command-hint" hidden>Changes apply when you verify your license in a server.</p>
-                        <p class="acct-bot-command-hint">Paid switches share your plan with the server. When off, members can still use their own linked plan.</p>
+
                         <div id="acctBotCommandSwitches" class="acct-bot-command-grid"></div>
                         <div id="acctBotCommandStatus" class="acct-status" role="status"></div>
                       </section>
@@ -2834,6 +2835,7 @@
         document.getElementById("acctBotControls").hidden = !unlocked;
         document.getElementById("acctBotCopyLicense").hidden = !dashboard.license?.code;
         document.getElementById("acctBotServerActivity").hidden = !unlocked;
+        els.acctBotChartRange.disabled = !dashboard.server;
         document.getElementById("acctBotMoveCard").hidden = !dashboard.adminAccess || !dashboard.server;
         if (!unlocked) {
           els.acctBotSetupGate.hidden = true;
@@ -2990,16 +2992,22 @@
 
       function renderBotCommandSwitches(dashboard) {
         var grid = document.getElementById("acctBotCommandSwitches");
-        var server = dashboard.server, preferences = server || (dashboard.license ? dashboard.draftSettings : null);
-        var blocked = new Set(preferences?.blockedCommands || []), shared = new Set(preferences?.sharedPaidCommands || []);
+        var server = dashboard.server;
+        var blocked = new Set(server?.blockedCommands || []), shared = new Set(server?.sharedPaidCommands || []);
         var scope = server?.guildId || "";
-        document.getElementById("acctBotCommandHint").hidden = Boolean(server) || !dashboard.license;
         grid.innerHTML = Object.entries(botCommands).map(function (entry) {
           var command = entry[0], plan = dashboard.paidCommandPlans?.[command];
           var enabled = plan ? shared.has(command) && dashboard.shareablePaidCommands?.includes(command) === true : !blocked.has(command);
           var canChange = !plan || dashboard.shareablePaidCommands?.includes(command) || shared.has(command);
-          var description = entry[1] + (plan ? (plan === "pro" ? " Requires Pro." : " Requires Plus or Pro.") : "");
-          return '<div class="acct-bot-command-card"><code>/' + command + '</code><button class="acct-bot-command-switch" type="button" role="switch" aria-label="/' + command + '" aria-checked="' + enabled + '" data-bot-command="' + command + '"' + ((server || dashboard.license) && canChange && !pendingBotCommands.has(scope + ":" + command) ? "" : " disabled") + '><span class="acct-bot-switch-state" aria-hidden="true">' + (enabled ? "On" : "Off") + '</span><span class="acct-bot-switch-track" aria-hidden="true"></span></button><small>' + description + '</small></div>';
+          var badge = plan ? '<span class="acct-bot-paid-icon" aria-hidden="true">+</span>' : "";
+          var requirement = plan ? ' <span class="acct-bot-paid-requirement">Requires ' + (plan === "pro" ? "Pro" : "Plus or Pro") + '.</span>' : "";
+          var disabled = !server || !canChange || pendingBotCommands.has(scope + ":" + command);
+          return '<div class="acct-bot-command-card"><code>/' + command + badge + '</code>' +
+            '<label class="acct-bot-command-switch"><input type="checkbox" role="switch" aria-label="/' + command +
+            '" data-bot-command="' + command + '"' + (enabled ? " checked" : "") + (disabled ? " disabled" : "") +
+            '><span class="acct-bot-switch-state" aria-hidden="true">' + (enabled ? "On" : "Off") +
+            '</span><span class="acct-bot-switch-track" aria-hidden="true"></span></label><small>' +
+            entry[1] + requirement + '</small></div>';
         }).join("");
       }
 
@@ -4131,14 +4139,15 @@
           setStatus(els.acctBotDashboardStatus, "Copy the selected key manually.", "");
         }
       });
-      document.getElementById("acctBotCommandSwitches").addEventListener("click", async function (event) {
+      document.getElementById("acctBotCommandSwitches").addEventListener("change", async function (event) {
         var button = event.target.closest("[data-bot-command]"), dashboard = state.botDashboard;
-        if (!button || button.disabled || !(dashboard?.server || dashboard?.license)) return;
-        var guildId = dashboard.server?.guildId || "";
+        if (!button || button.disabled || !dashboard?.server) return;
+        var guildId = dashboard.server.guildId;
         var command = button.dataset.botCommand, plan = dashboard.paidCommandPlans?.[command];
-        var enabled = button.getAttribute("aria-checked") !== "true";
+        var enabled = button.checked;
+        button.checked = !enabled;
         if (plan && !dashboard.shareablePaidCommands?.includes(command)) {
-          if (!(dashboard.server || dashboard.draftSettings)?.sharedPaidCommands?.includes(command)) return;
+          if (!dashboard.server.sharedPaidCommands?.includes(command)) return;
           enabled = false;
         }
         var status = document.getElementById("acctBotCommandStatus");
@@ -4152,8 +4161,8 @@
             method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({guildId:guildId, enabled:enabled})
           });
           var latest = state.botDashboard;
-          if ((latest?.server?.guildId || "") !== guildId) return;
-          var current = latest.server || (latest.draftSettings ||= {});
+          if (latest?.server?.guildId !== guildId) return;
+          var current = latest.server;
           var field = plan ? "sharedPaidCommands" : "blockedCommands";
           var configured = new Set(current[field] || []);
           if (plan ? enabled : !enabled) configured.add(command);
@@ -4161,16 +4170,15 @@
           current[field] = Array.from(configured);
           var currentButton = document.querySelector("[data-bot-command='" + command + "']");
           if (currentButton) {
-            currentButton.setAttribute("aria-checked", String(enabled));
-            currentButton.querySelector(".acct-bot-switch-state").textContent = enabled ? "On" : "Off";
+            currentButton.checked = enabled;
+            currentButton.closest(".acct-bot-command-switch").querySelector(".acct-bot-switch-state").textContent = enabled ? "On" : "Off";
           }
-          setStatus(status, guildId ? "/" + command + (enabled ? " enabled." : " disabled.") : "Saved for your next server connection.", "success");
         } catch (error) {
           setStatus(status, error.message, "error");
         } finally {
           pendingBotCommands.delete(pendingKey);
           button.disabled = false;
-          if ((state.botDashboard?.server?.guildId || "") === guildId) {
+          if (state.botDashboard?.server?.guildId === guildId) {
             var latestButton = document.querySelector("[data-bot-command='" + command + "']");
             if (latestButton) latestButton.disabled = false;
           }

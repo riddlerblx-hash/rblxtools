@@ -358,7 +358,8 @@ async function updateServerSettings({ appUserId, guildId, perUserLimit, userLimi
 async function setServerCommandEnabled({ appUserId, guildId, command, enabled, membership }) {
   const userId = String(appUserId || "").trim();
   const serverId = String(guildId || "").trim();
-  if (!userId || (serverId && !/^\d+$/.test(serverId)) || !BOT_COMMANDS.includes(command) || typeof enabled !== "boolean") {
+  if (!serverId) throw Object.assign(new Error("Verify your Discord server before changing commands."), { statusCode: 403 });
+  if (!userId || !/^\d+$/.test(serverId) || !BOT_COMMANDS.includes(command) || typeof enabled !== "boolean") {
     throw Object.assign(new Error("Choose a valid server command."), { statusCode: 400 });
   }
   const requiredPlan = getDiscordCommandRequiredPlan(command);
@@ -377,19 +378,6 @@ async function setServerCommandEnabled({ appUserId, guildId, command, enabled, m
     return true;
   }
   return updateStore((store) => {
-    if (!serverId) {
-      const dashboard = buildDashboard(store, userId);
-      if (!dashboard.license) {
-        throw Object.assign(new Error("An active Discord bot license is required to save command settings."), { statusCode: 403 });
-      }
-      if (dashboard.server) {
-        throw Object.assign(new Error("Your server is connected. Refresh the dashboard to edit its commands."), { statusCode: 409 });
-      }
-      const draft = dashboard.draftSettings;
-      updateCommandList(draft);
-      store.dashboardDraftsByAppUserId[userId] = draft;
-      return { command, enabled };
-    }
     const server = store.serversByGuildId[serverId];
     if (!server || server.appUserId !== userId || server.unclaimedAt ||
         !(server.licenseCode ? activeLicense(store, server.licenseCode) : buildDashboard(store, userId).access)) {
