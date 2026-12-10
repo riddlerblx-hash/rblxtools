@@ -15437,7 +15437,7 @@ app.use(express.static(STATIC_ROOT, {
     // Images, fonts, 3D files, and other static media are safe to reuse across
     // pages. Giving them a long browser cache prevents the same decal/2D
     // preview from being downloaded again every time a visitor changes tools.
-    if (path.basename(filePath) === "page-ready-v2.js") {
+    if (path.basename(filePath) === "page-ready-v3.js") {
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     } else if (/\.(?:html|css|js)$/i.test(filePath)) {
       res.setHeader("Cache-Control", "no-store");
