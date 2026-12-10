@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <script src="/page-ready-v1.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <base href="/">
@@ -45,7 +46,7 @@
       function bindProfileAssetCovers(root){Array.prototype.forEach.call(root.querySelectorAll('[data-member-asset-cover]'),function(image){var loadModel=function(){renderProfileAssetModelCover(image);};image.addEventListener('error',loadModel,{once:true});if(image.dataset.coverFailed==='true'||(image.complete&&!image.naturalWidth))loadModel();});}
       var memberId=decodeURIComponent(location.pathname.replace(/^\/members\/?/,'').split('/')[0]||'');
       if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(memberId)){failure('Member not found','That profile link is not valid.');return;}
-      fetch('/api/members/'+encodeURIComponent(memberId),{credentials:'include',headers:authHeaders()}).then(function(response){return response.json().then(function(payload){if(!response.ok)throw new Error(payload.error||'This member is unavailable.');return payload;});}).then(function(payload){
+      var memberReady=fetch('/api/members/'+encodeURIComponent(memberId),{credentials:'include',headers:authHeaders()}).then(function(response){return response.json().then(function(payload){if(!response.ok)throw new Error(payload.error||'This member is unavailable.');return payload;});}).then(function(payload){
         var member=payload.member||{},plan=String(member.plan||'free').toLowerCase(),joined=member.joinedAt?new Date(member.joinedAt):null,joinedText=joined&&!isNaN(joined.getTime())?joined.toLocaleDateString(undefined,{month:'long',year:'numeric'}):'Recently';
         var avatar=member.avatarUrl?'<img src="'+escapeHtml(member.avatarUrl)+'" alt="">':escapeHtml(initials(member.name));
         var planLabel=plan==='pro'?'Pro&nbsp;Plan':plan==='plus'?'Plus&nbsp;Plan':'',rankLabel='Level '+Number(member.level||1)+' · '+String(member.levelTitle||'Builder');
@@ -63,6 +64,7 @@
         renderProfileContent();
         document.title=(member.name||'Member')+' | RBLXTools';
       }).catch(function(error){failure('Member unavailable',error.message||'This profile could not be loaded.');});
+      window.RBLXToolsPageReady?.until(memberReady);
     }());
   </script>
   <style>

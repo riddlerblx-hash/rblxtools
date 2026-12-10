@@ -12045,6 +12045,31 @@ async function getDiscordBotOfferQuote(plan, price, user, customer, history) {
   return { discount, previous, offer };
 }
 
+const discordBotStripePrices = new Map();
+function getDiscordBotStripePrice(plan) {
+  const cached = discordBotStripePrices.get(plan.priceId);
+  if (cached?.expiresAt > Date.now()) return cached.request;
+  const request = stripeClient.prices.retrieve(plan.priceId, { expand: ["product"] }).catch((error) => {
+    if (discordBotStripePrices.get(plan.priceId)?.request === request) discordBotStripePrices.delete(plan.priceId);
+    throw error;
+  });
+  discordBotStripePrices.set(plan.priceId, { request, expiresAt: Date.now() + 60000 });
+  return request;
+}
+
+function getDiscordBotLicenseImage(price) {
+  return price?.product?.images?.find((url) => typeof url === "string" && /^https:\/\//i.test(url)) || null;
+}
+
+function getDiscordBotLicensePeriod(price) {
+  const { interval, interval_count: count } = price.recurring;
+  return count === 1 ? "every " + interval : "every " + count + " " + interval + "s";
+}
+
+function getDiscordBotLicenseProductName(price, plan) {
+  return cleanText(price?.product?.name, 160) || plan.days + "-Day Discord Bot Licenses";
+}
+
 function discordBotCheckoutXp(cents, multiplier, productType = "discord_bot_license") {
   const config = rewardsEngine.getConfig();
   const product = { ...config.products.default, ...config.products[productType] };
@@ -12066,18 +12091,20 @@ app.get("/store/discord-bot-license-pricing", async (req, res) => {
     ]) : [];
     const xpMultiplier = getPaidXpMultiplier(membership);
     const prices = await Promise.all(Object.entries(DISCORD_BOT_LICENSE_PLANS).map(async ([term, plan]) => {
-      const price = await stripeClient.prices.retrieve(plan.priceId);
+      const price = await getDiscordBotStripePrice(plan);
       if (!price.active || !price.recurring || !Number.isInteger(price.unit_amount) || price.currency !== "usd") {
         return [term, null];
       }
-      const { interval, interval_count: count } = price.recurring;
-      const period = count === 1 ? "every " + interval : "every " + count + " " + interval + "s";
+      const period = getDiscordBotLicensePeriod(price);
       const quote = await getDiscordBotOfferQuote(plan, price, user, customer, history).catch((error) => {
         console.warn("Could not verify Discord Bot offer:", error.message);
         return null;
       });
       const firstPayment = price.unit_amount - (quote?.discount || 0);
-      return [term, { unitAmount: price.unit_amount, period, firstPayment, purchaseXp: discordBotCheckoutXp(firstPayment, xpMultiplier) }];
+      return [term, {
+        productName: getDiscordBotLicenseProductName(price, plan),
+        unitAmount: price.unit_amount, period, firstPayment, purchaseXp: discordBotCheckoutXp(firstPayment, xpMultiplier),
+      }];
     }));
     return res.json(Object.fromEntries(prices));
   } catch (error) {
@@ -12104,7 +12131,7 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
     const customerParams = await getStripeCheckoutCustomerParams(user);
     const [membership, price, history] = await Promise.all([
       resolveMembershipSnapshot(user),
-      wantsOffer ? stripeClient.prices.retrieve(plan.priceId) : null,
+      getDiscordBotStripePrice(plan),
       wantsOffer ? getDiscordBotOfferHistory(user, customerParams.customer) : null,
     ]);
     const quote = wantsOffer ? await getDiscordBotOfferQuote(plan, price, user, customerParams.customer, history) : null;
@@ -12112,16 +12139,21 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
     const promotionOptions = quote ? { discounts: [{ promotion_code: quote.offer.promotionId }] }
       : await getStripePromotionOptions(req, plan.priceId, user, undefined, customerParams.customer);
     const priorXpMultiplier = getPaidXpMultiplier(membership);
+    const productName = getDiscordBotLicenseProductName(price, plan);
     const metadata = {
       appUserId: user.id,
       productType: "discord_bot_license",
       discordBotLicensePlan: plan.key,
       discordBotLicenseDays: String(plan.days),
+      productName,
       priorXpMultiplier: String(priorXpMultiplier),
       ...(quote ? { discordBotOffer: quote.offer.code } : {}),
     };
     const respond = (session) => res.json({
       ...buildCheckoutSessionResponse(session, quote ? { code: quote.offer.code } : promotionOptions.promotion),
+      productName,
+      productImage: getDiscordBotLicenseImage(price),
+      productPeriod: getDiscordBotLicensePeriod(price),
       purchaseXp: discordBotCheckoutXp(session.amount_total ?? 0, Number(session.metadata?.priorXpMultiplier) || 1),
     });
     const openOffer = quote?.previous.find((session) => session.status === "open");
@@ -15405,7 +15437,9 @@ app.use(express.static(STATIC_ROOT, {
     // Images, fonts, 3D files, and other static media are safe to reuse across
     // pages. Giving them a long browser cache prevents the same decal/2D
     // preview from being downloaded again every time a visitor changes tools.
-    if (/\.(?:html|css|js)$/i.test(filePath)) {
+    if (path.basename(filePath) === "page-ready-v1.js") {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (/\.(?:html|css|js)$/i.test(filePath)) {
       res.setHeader("Cache-Control", "no-store");
     } else if (/\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp|woff2?|ttf|otf|glb|gltf|bin|mp3|mp4|webm)$/i.test(filePath)) {
       res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=86400");

@@ -1257,5 +1257,6 @@
   }
 
   window.addEventListener("rblxtools-community-posts-seen", applyRecentlySeenPostHighlights);
-  init();
+  const communityReady = init();
+  window.RBLXToolsPageReady?.until(communityReady);
 })();

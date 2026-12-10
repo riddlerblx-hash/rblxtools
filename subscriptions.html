@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script src="/page-ready-v1.js"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Subscriptions & Pricing - RBLXTools</title>
@@ -2314,7 +2315,8 @@
       window.addEventListener("load", syncInitialMobilePlan);
       window.addEventListener("pageshow", syncInitialMobilePlan);
 
-      loadMembershipPricing();
+      var pricingReady = loadMembershipPricing();
+      window.RBLXToolsPageReady?.until(pricingReady);
       detectPlanState();
     }());
   </script>

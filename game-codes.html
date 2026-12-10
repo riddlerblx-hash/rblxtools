@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <script src="/page-ready-v1.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <base href="/">
@@ -959,10 +960,11 @@
       }
       return renderDirectory(undefined, sessionReady);
     }
-    start().catch(function (error) {
+    var firstRender = start().catch(function (error) {
       var loading = root.querySelector(".codes-loading p");
       if (loading) loading.textContent = error.message || "Code posts could not be loaded.";
     });
+    window.RBLXToolsPageReady?.until(firstRender);
   }());
   </script>
   <style>
