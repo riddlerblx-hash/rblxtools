@@ -60,6 +60,7 @@ const {
   setAccountOverviewPreference,
   setUnlimitedSubscription,
   updateServerSettings,
+  setServerCommandEnabled,
   updateServerControls,
   syncDiscordServerChannels,
   setDiscordServerUsageCounter,
@@ -11738,8 +11739,9 @@ async function requireDiscordBotDashboardAdmin(req) {
 }
 
 app.get("/discord-bot/dashboard", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   try {
-    const user = await requireDiscordBotDashboardAdmin(req);
+    const user = await requireAuthenticatedUser(req);
     const dashboard = applyDashboardAdminAccess(await getBotDashboard(user.id), user);
     dashboard.discordLinked = Boolean(await getDiscordLinkByAppUserId(user.id));
     const inviteUrl = /^\d+$/.test(DISCORD_TOOLS_BOT_CLIENT_ID)
@@ -11785,6 +11787,18 @@ app.post("/discord-bot/dashboard/server-settings", async (req, res) => {
     return res.json({ ok: true, dashboard });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not save Discord server settings." });
+  }
+});
+
+app.patch("/discord-bot/dashboard/commands/:command", async (req, res) => {
+  try {
+    const user = await requireAuthenticatedUser(req);
+    const command = await setServerCommandEnabled({
+      appUserId: user.id, guildId: req.body?.guildId, command: req.params.command, enabled: req.body?.enabled,
+    });
+    return res.json({ ok: true, ...command });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.message || "Could not update this Discord command." });
   }
 });
 

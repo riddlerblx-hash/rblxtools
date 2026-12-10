@@ -9,7 +9,7 @@ const STATE_DIR = String(process.env.RBLXTOOLS_STATE_DIR || (process.platform ==
 const STORE_PATH = path.join(STATE_DIR, "discord-bot-entitlements.json");
 const CLAIM_CODE_TTL_MS = 10 * 60 * 1000;
 const ACTIVITY_RETENTION_DAYS = 366;
-const BOT_COMMANDS = ["clothing", "ugc", "media", "audio", "animations", "robux"];
+const BOT_COMMANDS = ["clothing", "ugc", "media", "audio", "animations", "robux", "tools"];
 let writeQueue = Promise.resolve();
 
 function emptyStore() {
@@ -335,6 +335,30 @@ async function updateServerSettings({ appUserId, guildId, perUserLimit, userLimi
   return updateStore((store) => { const server = store.serversByGuildId[normalizedGuildId]; if (!server || server.appUserId !== userId || server.unclaimedAt) { const error = new Error("You do not manage that Discord server."); error.statusCode = 403; throw error; } server.perUserLimit = limit; server.userLimitEnabled = Boolean(userLimitEnabled); server.userLimitPeriod = normalizeUsagePeriod(userLimitPeriod); server.userLimitStackingEnabled = Boolean(userLimitStackingEnabled); server.roleDailyLimits = normalizeRoleDailyLimits(roleDailyLimits); server.roleDailyLimitsEnabled = Boolean(roleDailyLimitsEnabled); server.roleLimitPeriod = normalizeUsagePeriod(roleLimitPeriod); addAudit(server, "limits_updated", "Usage limits updated"); server.updatedAt = new Date().toISOString(); return buildDashboard(store, userId); });
 }
 
+async function setServerCommandEnabled({ appUserId, guildId, command, enabled }) {
+  const userId = String(appUserId || "").trim();
+  const serverId = String(guildId || "").trim();
+  if (!userId || !/^\d+$/.test(serverId) || !BOT_COMMANDS.includes(command) || typeof enabled !== "boolean") {
+    throw Object.assign(new Error("Choose a valid server command."), { statusCode: 400 });
+  }
+  return updateStore((store) => {
+    const server = store.serversByGuildId[serverId];
+    if (!server || server.appUserId !== userId || server.unclaimedAt ||
+        !(server.licenseCode ? activeLicense(store, server.licenseCode) : buildDashboard(store, userId).access)) {
+      throw Object.assign(new Error("You do not manage an active bot license for that server."), { statusCode: 403 });
+    }
+    const blocked = new Set(normalizeBlockedCommands(server.blockedCommands));
+    if (blocked.has(command) === enabled) {
+      if (enabled) blocked.delete(command);
+      else blocked.add(command);
+      server.blockedCommands = Array.from(blocked);
+      addAudit(server, "command_updated", "/" + command + (enabled ? " enabled" : " disabled"));
+      server.updatedAt = new Date().toISOString();
+    }
+    return { command, enabled };
+  });
+}
+
 async function updateServerControls({ appUserId, guildId, paused, blockedCommands, alertsEnabled, alertThresholds, alertChannelId }) {
   const userId = String(appUserId || "").trim(); const normalizedGuildId = String(guildId || "").trim();
   if (!userId || (normalizedGuildId && !/^\d+$/.test(normalizedGuildId)) || !Array.isArray(blockedCommands) || !Array.isArray(alertThresholds) || normalizeBlockedCommands(blockedCommands).length !== blockedCommands.length) { const error = new Error("Invalid bot controls."); error.statusCode = 400; throw error; }
@@ -406,4 +430,4 @@ async function consumeDiscordServerUse({ guildId, discordUserId, discordRoleIds,
   });
 }
 
-module.exports = { assertDiscordBotEntitlementStoreWritable, activateDiscordBotLicense, claimDiscordServer, consumeDiscordServerUse, createServerClaimCode, expireDiscordBotLicense, getAccountOverviewPreference, getBotDashboard, getDiscordServerAccess, getDiscordServerCommandPolicy, getDiscordServerUsageSummary, getPurchasedUses, getUnlimitedSubscription, getUsageCounterSnapshots, grantAdminDiscordBotLicense, grantComplimentaryUnlimited, grantComplimentaryUses, grantPurchasedUses, grantDiscordBotLicense, isUnlimitedActive, listDiscordBotLicenses, setAccountOverviewPreference, setUnlimitedSubscription, updateServerSettings, updateServerControls, syncDiscordServerChannels, setDiscordServerUsageCounter, resetMemberDailyUse, unclaimServer, verifyDiscordBotLicense };
+module.exports = { setServerCommandEnabled, assertDiscordBotEntitlementStoreWritable, activateDiscordBotLicense, claimDiscordServer, consumeDiscordServerUse, createServerClaimCode, expireDiscordBotLicense, getAccountOverviewPreference, getBotDashboard, getDiscordServerAccess, getDiscordServerCommandPolicy, getDiscordServerUsageSummary, getPurchasedUses, getUnlimitedSubscription, getUsageCounterSnapshots, grantAdminDiscordBotLicense, grantComplimentaryUnlimited, grantComplimentaryUses, grantPurchasedUses, grantDiscordBotLicense, isUnlimitedActive, listDiscordBotLicenses, setAccountOverviewPreference, setUnlimitedSubscription, updateServerSettings, updateServerControls, syncDiscordServerChannels, setDiscordServerUsageCounter, resetMemberDailyUse, unclaimServer, verifyDiscordBotLicense };

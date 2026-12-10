@@ -520,6 +520,13 @@ async function handleChatInput(interaction) {
 
   try {
     if (interaction.commandName === "tools") {
+      if (interaction.inGuild()) {
+        const policy = await getDiscordServerCommandPolicy({ guildId: interaction.guildId, commandName: "tools" });
+        if (policy.blocked) {
+          await interaction.editReply("The /tools command has been disabled for this server.");
+          return;
+        }
+      }
       await interaction.editReply("Available: `/robux`, `/clothing`, `/ugc`, `/media`, `/audio`, and `/animations`. Each download command opens an asset-ID form, then sends the same downloadable output used by RBLXTools.");
       return;
     }
