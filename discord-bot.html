@@ -52,13 +52,21 @@
     .summary-kicker { margin:0 0 8px; color:#abc4ff; font-size:10px; font-weight:900; letter-spacing:1px; text-transform:uppercase; }
     .summary #summaryUses { font-size:clamp(29px,3.5vw,43px); }
     .price { margin:27px 0 4px; font-size:clamp(42px,5.7vw,62px); font-weight:900; letter-spacing:-.075em; line-height:.9; }
-    .price small { color:#b7c6dd; font-size:18px; letter-spacing:0; }
+    .price small { color:#b7c6dd; font-size:clamp(13px,1.5vw,18px); letter-spacing:0; white-space:nowrap; }
+    .price small:empty { display:none; }
+    .license-price-unavailable { color:#b7c6dd; font-size:16px; letter-spacing:0; }
+    .license-billing { margin:16px 0 0; color:#b7c6dd; font-size:14px; }
+    .license-billing button { border:0; padding:0; background:none; color:var(--blue); font:inherit; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+    .license-billing button:disabled { cursor:wait; }
+    .license-billing-status { color:#ffc2c8; font-size:13px; }
+    .license-billing-status:empty { display:none; }
     .bot-price { display:block; }
     .server-use { margin:8px 0 24px; color:#a8b7cf; font-size:12px; font-weight:800; }.license-xp { position:absolute; top:20px; right:22px; color:#83f4ae; font-size:12px; font-weight:900; letter-spacing:.02em; text-shadow:0 0 14px rgba(87,244,144,.45); animation:licenseXpGlow 2.7s ease-in-out infinite; }@keyframes licenseXpGlow{0%,100%{opacity:.74;transform:translateY(0)}50%{opacity:1;transform:translateY(-1px)}}
     .summary-list { display:grid; gap:10px; margin:0; padding:0; list-style:none; }
     .summary-list li { display:flex; align-items:flex-start; gap:9px; color:#cbd7e8; font-size:12px; font-weight:700; line-height:1.38; }
     .summary-list b { display:grid; width:19px; height:19px; flex:0 0 19px; place-items:center; border-radius:50%; color:#07121b; background:var(--aqua); font-size:12px; }
-    .checkout { width:100%; margin-top:auto; padding:14px 13px; border:0; border-radius:13px; color:#07121a; background:linear-gradient(135deg,var(--aqua),var(--blue)); box-shadow:0 14px 26px rgba(65,170,249,.22); font:900 13px Arial,sans-serif; cursor:pointer; transition:transform .18s ease,filter .18s ease; }
+    .checkout { display:flex; justify-content:center; align-items:center; width:100%; margin-top:auto; text-decoration:none; padding:14px 13px; border:0; border-radius:13px; color:#07121a; background:linear-gradient(135deg,var(--aqua),var(--blue)); box-shadow:0 14px 26px rgba(65,170,249,.22); font:900 13px Arial,sans-serif; cursor:pointer; transition:transform .18s ease,filter .18s ease; }
+    .checkout[hidden] { display:none; }
     .checkout:hover { filter:brightness(1.08); transform:translateY(-2px); }.checkout:disabled { cursor:wait; opacity:.7; }
     .summary-foot { margin:11px 0 0; color:#8493ab; font-size:10px; font-weight:700; line-height:1.4; text-align:center; }
     .usage-dashboard { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:18px; margin:0 0 18px; padding:17px 21px; border:1px solid rgba(85,230,220,.31); border-radius:18px; background:linear-gradient(105deg,rgba(17,86,92,.44),rgba(17,32,57,.94)); box-shadow:0 17px 36px rgba(0,0,0,.18); }
@@ -95,12 +103,13 @@
       </div>
     </section>
     <section class="store-grid" aria-label="Discord bot subscriptions">
-      <aside class="summary"><h2>Weekly</h2><p class="price" id="license-price-week"></p><a class="checkout" id="license-buy-week" hidden href="./checkout?item=discord-license&amp;billing=week">Subscribe weekly</a></aside>
-      <aside class="summary"><h2>Monthly</h2><p class="price" id="license-price-month"></p><a class="checkout" id="license-buy-month" hidden href="./checkout?item=discord-license&amp;billing=month">Subscribe monthly</a></aside>
-      <aside class="summary"><h2>Annual</h2><p class="price" id="license-price-year"></p><a class="checkout" id="license-buy-year" hidden href="./checkout?item=discord-license&amp;billing=year">Subscribe annually</a></aside>
+      <aside class="summary"><h2>Weekly</h2><p class="price"><span id="license-price-week"></span><small id="license-period-week"></small></p><a class="checkout" id="license-buy-week" hidden href="./checkout?item=discord-license&amp;billing=week">Try Now</a></aside>
+      <aside class="summary"><h2>Monthly</h2><p class="price"><span id="license-price-month"></span><small id="license-period-month"></small></p><a class="checkout" id="license-buy-month" hidden href="./checkout?item=discord-license&amp;billing=month">Try Now</a></aside>
+      <aside class="summary"><h2>Annual</h2><p class="price"><span id="license-price-year"></span><small id="license-period-year"></small></p><a class="checkout" id="license-buy-year" hidden href="./checkout?item=discord-license&amp;billing=year">Try Now</a></aside>
     </section>
     <p id="license-pricing-status" role="status">Loading subscription prices…</p>
-    <p>Subscriptions renew automatically. Manage or cancel your subscription from <a href="./account-overview">your account</a>.</p>
+    <p class="license-billing">Subscriptions renew automatically. <button id="manageBotBilling" type="button">Manage or cancel in Stripe</button></p>
+    <p id="botBillingStatus" class="license-billing-status" role="status"></p>
     <section class="how"><h2>How licenses work</h2><div class="steps"><article class="step"><span>01</span><h3>Find your key</h3><p>Your bot dashboard shows a unique 16-digit license and exact expiration time.</p></article><article class="step"><span>02</span><h3>Verify with the bot</h3><p>Paste the key into the bot’s license command. Linking a RBLXTools account is optional.</p></article></div></section>
   </div></main>
 <script src="./global-shell.js?v=20261108-catalog-links-1"></script>
@@ -113,14 +122,40 @@
         var money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
         ['week', 'month', 'year'].forEach(function(term) {
           var price = prices[term];
-          document.getElementById('license-price-' + term).textContent = price
-            ? money.format(price.unitAmount / 100) + ' ' + price.period
-            : 'Currently unavailable';
+          var amount = document.getElementById('license-price-' + term);
+          amount.textContent = price ? money.format(price.unitAmount / 100) : 'Currently unavailable';
+          amount.classList.toggle('license-price-unavailable', !price);
+          document.getElementById('license-period-' + term).textContent = price ? ' / ' + price.period.replace(/^every (?:1 )?/, '') : '';
           document.getElementById('license-buy-' + term).hidden = !price;
         });
         document.getElementById('license-pricing-status').hidden = true;
       }).catch(function() {
         document.getElementById('license-pricing-status').textContent = 'Subscription prices are temporarily unavailable.';
+      });
+      document.getElementById('manageBotBilling').addEventListener('click', async function () {
+        var button = this, status = document.getElementById('botBillingStatus');
+        var headers = { 'Content-Type': 'application/json' };
+        try {
+          var token = localStorage.getItem('rblxtools_auth_token');
+          if (token) headers.Authorization = 'Bearer ' + token;
+        } catch (_) {}
+        button.disabled = true;
+        button.textContent = 'Opening Stripe…';
+        status.textContent = '';
+        try {
+          var response = await fetch('/auth/create-portal-session', { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify({ returnTo: 'discord-bot' }) });
+          if (response.status === 401) {
+            location.assign('/login?next=' + encodeURIComponent('/discord-bot'));
+            return;
+          }
+          var result = await response.json();
+          if (!response.ok || !result.url) throw Error(result.error || 'Stripe billing is temporarily unavailable.');
+          location.assign(result.url);
+        } catch (error) {
+          status.textContent = error.message || 'Stripe billing is temporarily unavailable.';
+          button.disabled = false;
+          button.textContent = 'Manage or cancel in Stripe';
+        }
       });
       fetch('/discord-bot/profile',{credentials:'same-origin'}).then(function(response){return response.ok?response.json():null;}).then(function(profile){if(!profile||!profile.ok)return;var avatar=document.getElementById('botProfileAvatar'),invite=document.getElementById('botProfileInvite'),name=document.getElementById('botProfileName');if(profile.avatarUrl)avatar.src=profile.avatarUrl;if(profile.name)name.innerHTML=String(profile.name).replace(/[&<>"']/g,function(character){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character];})+' <span class="bot-app">APP</span>';if(profile.inviteUrl)invite.href=profile.inviteUrl;else invite.hidden=true;}).catch(function(){});
     }());

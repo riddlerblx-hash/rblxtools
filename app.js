@@ -12344,7 +12344,9 @@ app.post("/auth/create-portal-session", async (req, res) => {
       });
     }
 
-    const returnUrl = getSafePortalReturnUrl();
+    const returnUrl = req.body?.returnTo === "discord-bot"
+      ? getSafeDiscordBotStoreCancelUrl()
+      : getSafePortalReturnUrl();
     const portalSession = await stripeClient.billingPortal.sessions.create({
       customer: user.stripe_customer_id,
       return_url: returnUrl,
@@ -15257,6 +15259,20 @@ app.use("/vendor/three", express.static(path.join(__dirname, "node_modules", "th
   immutable: true,
 }));
 
+app.get(["/account", "/account.html", "/account-overview", "/account-overview.html"], (req, res) => {
+  const routes = {
+    billing: "/payments-billing", promotions: "/promotions", referrals: "/affiliate-marketing",
+    levels: "/quests-levels", rakeback: "/rake-back", rewards: "/my-transactions", bot: "/bot-dashboard",
+  };
+  const tab = String(req.query.tab || "");
+  const destination = Object.hasOwn(routes, tab) ? routes[tab] : "/account-settings";
+  const query = new URLSearchParams();
+  for (const name of ["checkout", "session_id"]) {
+    if (typeof req.query[name] === "string") query.set(name, req.query[name]);
+  }
+  res.redirect(302, destination + (query.size ? "?" + query.toString() : ""));
+});
+
 app.use(express.static(STATIC_ROOT, {
   extensions: ["html"],
   setHeaders(res, filePath) {
@@ -15278,10 +15294,6 @@ app.get(["/texture-baker", "/texture-baker.html"], (_req, res) => {
 
   app.get("/", (_req, res) => {
     res.sendFile(path.join(STATIC_ROOT, "index.html"));
-  });
-
-  app.get(["/account", "/account-overview"], (_req, res) => {
-    res.redirect(302, "/account-settings");
   });
 
   // Account areas have dedicated URLs so a member can bookmark and return to

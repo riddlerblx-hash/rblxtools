@@ -1288,7 +1288,9 @@
     #rbtools-account-overview .acct-bot-command-card .acct-bot-command-switch { position:relative; display:inline-flex; align-items:center; gap:6px; min-height:24px; color:#b4c4da; font-size:11px; font-weight:800; cursor:pointer; }
     #rbtools-account-overview .acct-bot-command-switch input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:inherit; }
     #rbtools-account-overview .acct-bot-paid-icon { display:inline-grid; place-items:center; width:16px; height:16px; margin-left:5px; border:1px solid #78b8f8; border-radius:5px; background:#1c4872; color:#e6f5ff; font-size:13px; font-weight:900; line-height:1; vertical-align:middle; }
-    #rbtools-account-overview .acct-bot-paid-requirement { color:#ff9ba6; font-weight:800; }
+    #rbtools-account-overview .acct-bot-paid-requirement { display:block; margin-top:5px; color:#ff9ba6; font-weight:800; }
+    #rbtools-account-overview .acct-bot-view-plans { display:inline-block; margin-top:3px; color:#8fc7ff; text-decoration:underline; text-underline-offset:2px; }
+    #rbtools-account-overview .acct-bot-view-plans:hover { color:#c9e6ff; }
     #rbtools-account-overview .acct-bot-switch-state { min-width:17px; text-align:left; }
     #rbtools-account-overview .acct-bot-switch-track { position:relative; width:34px; height:19px; border:1px solid #526481; border-radius:999px; background:#24354d; transition:background .16s ease,border-color .16s ease; }
     #rbtools-account-overview .acct-bot-switch-track::after { content:""; position:absolute; top:2px; left:2px; width:13px; height:13px; border-radius:50%; background:#d7e2f5; transition:transform .16s ease; }
@@ -1300,7 +1302,10 @@
     #rbtools-account-overview .acct-bot-license-row strong { margin:0; }
     #rbtools-account-overview .acct-bot-license-copy { display:inline-grid; place-items:center; flex:0 0 32px; width:32px; height:32px; padding:0; border:1px solid transparent; border-radius:8px; color:#c7ddfb; background:transparent; cursor:pointer; }
     #rbtools-account-overview .acct-bot-license-copy:hover { border-color:#4d6c91; background:#1b2f49; }
-    #rbtools-account-overview .acct-bot-license-copy svg { width:16px; height:16px; }
+    #rbtools-account-overview .acct-bot-license-copy svg { width:16px; height:16px; grid-area:1/1; }
+    #rbtools-account-overview .acct-bot-license-copy .acct-bot-copy-check, #rbtools-account-overview .acct-bot-license-copy.is-copied .acct-bot-copy-clipboard { visibility:hidden; }
+    #rbtools-account-overview .acct-bot-license-copy.is-copied { color:#83e6b0; }
+    #rbtools-account-overview .acct-bot-license-copy.is-copied .acct-bot-copy-check { visibility:visible; }
     #rbtools-account-overview .acct-bot-license-expiry { display:block; margin-top:4px; color:#a7b9d4; font-size:12px; }
     #rbtools-account-overview .acct-bot-dashboard .acct-status:empty { display:none; }
     @media(max-width:900px){#rbtools-account-overview .acct-bot-command-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
@@ -1516,7 +1521,7 @@
     #rbtools-account-overview .acct-quest.is-complete strong { color:#86f3bd; } #rbtools-account-overview .acct-rank.is-current { border-bottom-color:#f6bf47; } #rbtools-account-overview .acct-rank.is-current strong { color:#ffd46c; }
     /* Dedicated account URLs use independent page frames, not the retired
        account-overview dashboard. The shared profile card stays separate. */
-    html.rblx-dedicated-account-page #rbtools-account-overview .acct-tabs { display:none !important; }
+    #rbtools-account-overview .acct-tabs { display:none !important; }
     html.rblx-dedicated-account-page #rbtools-account-overview .acct-card { padding:0; border:0; background:transparent; box-shadow:none; }
     html.rblx-dedicated-account-page #rbtools-account-overview .acct-profile-header { margin:0 0 18px; border:1px solid rgba(111,146,205,.28); border-radius:18px; background:linear-gradient(135deg,rgba(17,37,68,.82),rgba(8,17,31,.9)); box-shadow:0 16px 34px rgba(0,0,0,.18); }
     html.rblx-dedicated-account-page #rbtools-account-overview .acct-grid { display:block; padding:22px; border:1px solid rgba(111,146,205,.28); border-radius:18px; background:linear-gradient(145deg,rgba(11,27,48,.84),rgba(6,14,27,.92)); box-shadow:0 16px 34px rgba(0,0,0,.18); }
@@ -1836,7 +1841,7 @@
                     <div id="acctBotSetupGate" class="acct-bot-setup-gate" hidden><div class="acct-bot-setup-gate-inner"><h4>Connect your server</h4><p id="acctBotSetupMessage">Invite RBLXTools Bot to a server, then run <code>/verify license</code> there with your license key.</p><div class="acct-bot-setup-actions"><a id="acctBotInviteLink" class="acct-bot-invite" href="#" target="_blank" rel="noopener">Invite RBLXTools Bot</a><button id="acctBotSetupRefreshButton" class="acct-button secondary" type="button">Refresh status</button></div></div></div>
                     <p id="acctBotNoAccess" class="acct-section-copy" hidden>Get a <a href="/discord-bot">Discord bot license</a> to manage your server here.</p>
                     <div id="acctBotControls" class="acct-bot-controls" hidden>
-                      <div class="acct-bot-metrics"><div><span>Plan</span><strong id="acctBotMode">Locked</strong></div><div><span>License</span><span class="acct-bot-license-row"><strong id="acctBotUses">Not active</strong><button id="acctBotCopyLicense" class="acct-bot-license-copy" type="button" aria-label="Copy license key" title="Copy license key" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/><rect x="9" y="2" width="6" height="4" rx="1"/></svg></button></span><small id="acctBotLicenseExpiry" class="acct-bot-license-expiry"></small></div><div><span>Server</span><strong id="acctBotServer">Not connected</strong></div></div>
+                      <div class="acct-bot-metrics"><div><span>Plan</span><strong id="acctBotMode">Locked</strong></div><div><span>License</span><span class="acct-bot-license-row"><strong id="acctBotUses">Not active</strong><button id="acctBotCopyLicense" class="acct-bot-license-copy" type="button" aria-label="Copy license key" title="Copy license key" hidden><svg class="acct-bot-copy-clipboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/><rect x="9" y="2" width="6" height="4" rx="1"/></svg><svg class="acct-bot-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></button></span><small id="acctBotLicenseExpiry" class="acct-bot-license-expiry"></small></div><div><span>Server</span><strong id="acctBotServer">Not connected</strong></div></div>
                       <section class="acct-bot-command-section" aria-labelledby="acctBotCommandsHeading">
                         <h4 id="acctBotCommandsHeading">Server commands</h4>
 
@@ -3000,7 +3005,7 @@
           var enabled = plan ? shared.has(command) && dashboard.shareablePaidCommands?.includes(command) === true : !blocked.has(command);
           var canChange = !plan || dashboard.shareablePaidCommands?.includes(command) || shared.has(command);
           var badge = plan ? '<span class="acct-bot-paid-icon" aria-hidden="true">+</span>' : "";
-          var requirement = plan ? ' <span class="acct-bot-paid-requirement">Requires ' + (plan === "pro" ? "Pro" : "Plus or Pro") + '.</span>' : "";
+          var requirement = plan ? ' <span class="acct-bot-paid-requirement">Requires ' + (plan === "pro" ? "Pro" : "Plus or Pro") + '.</span><a class="acct-bot-view-plans" href="/subscriptions">View plans</a>' : "";
           var disabled = !server || !canChange || pendingBotCommands.has(scope + ":" + command);
           return '<div class="acct-bot-command-card"><code>/' + command + badge + '</code>' +
             '<label class="acct-bot-command-switch"><input type="checkbox" role="switch" aria-label="/' + command +
@@ -3069,7 +3074,7 @@
       function queueBotControlsSave() { window.clearTimeout(botControlsSaveTimer); botControlsSaveTimer = window.setTimeout(saveBotControls, 350); }
       async function saveBotControls() { if (!state.botDashboard) return; var blocks = Array.prototype.slice.call(els.acctBotCommandBlocks.querySelectorAll("input:checked")).map(function(input){return input.value;}), alerts = Array.prototype.slice.call(els.acctBotAlerts.querySelectorAll("input:checked")).map(function(input){return Number(input.value);}), alertsEnabled = els.acctBotAlertsEnabled.dataset.enabled === "true"; try { var payload = await apiRequest("/discord-bot/dashboard/server-controls", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({guildId:state.botDashboard.server?.guildId,paused:els.acctBotPaused.dataset.enabled !== "true",blockedCommands:blocks,alertsEnabled:alertsEnabled,alertThresholds:alerts,alertChannelId:els.acctBotAlertChannel.value}) }); renderBotDashboard({dashboard:payload.dashboard,inviteUrl:els.acctBotInviteLink.href}); setStatus(els.acctBotDashboardStatus,"Server controls saved automatically.","success"); } catch(error){setStatus(els.acctBotDashboardStatus,error.message,"error");} }
       async function resetBotMember() { if (!state.botDashboard?.server) return; try { var payload=await apiRequest("/discord-bot/dashboard/reset-member",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({guildId:state.botDashboard.server.guildId,discordUserId:els.acctBotResetMember.value})}); renderBotDashboard({dashboard:payload.dashboard,inviteUrl:els.acctBotInviteLink.href}); setStatus(els.acctBotDashboardStatus,"Member usage reset.","success"); } catch(error){setStatus(els.acctBotDashboardStatus,error.message,"error");} }
-      async function unclaimBotServer() { if (!state.botDashboard?.server || !confirm("Move this license to another server? The current server will be disconnected.")) return; try { var payload=await apiRequest("/discord-bot/dashboard/unclaim-server",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({guildId:state.botDashboard.server.guildId})}); renderBotDashboard({dashboard:payload.dashboard,inviteUrl:els.acctBotInviteLink.href}); setStatus(els.acctBotDashboardStatus,"License disconnected. Run /verify license in the new server to connect it.","success"); } catch(error){setStatus(els.acctBotDashboardStatus,error.message,"error");} }
+      async function unclaimBotServer() { if (!state.botDashboard?.server || !confirm("Disconnect this server to move your license? The same key and expiration date will apply in the new server.")) return; try { var payload=await apiRequest("/discord-bot/dashboard/unclaim-server",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({guildId:state.botDashboard.server.guildId})}); renderBotDashboard({dashboard:payload.dashboard,inviteUrl:els.acctBotInviteLink.href}); setStatus(els.acctBotDashboardStatus,"License disconnected. Run /verify license in the new server to connect it.","success"); } catch(error){setStatus(els.acctBotDashboardStatus,error.message,"error");} }
 
       function closeBotInfo() {
         if (!els.acctBotInfoButton || !els.acctBotInfoPopover) return;
@@ -4129,7 +4134,16 @@
         if (!key) return;
         try {
           await navigator.clipboard.writeText(key);
-          setStatus(els.acctBotDashboardStatus, "License key copied.", "success");
+          var button = this;
+          button.classList.add("is-copied");
+          button.setAttribute("aria-label", "License key copied");
+          button.title = "Copied";
+          window.clearTimeout(button.copyFeedbackTimer);
+          button.copyFeedbackTimer = window.setTimeout(function () {
+            button.classList.remove("is-copied");
+            button.setAttribute("aria-label", "Copy license key");
+            button.title = "Copy license key";
+          }, 1800);
         } catch (_error) {
           var range = document.createRange();
           range.selectNodeContents(els.acctBotUses);
