@@ -3268,7 +3268,7 @@
       closeTimers.set(menu, window.setTimeout(function () {
         closeTimers.delete(menu);
         if (!menu.matches(":has(:focus-visible)")) menu.open = false;
-      }, 110));
+      }, 220));
     });
     document.addEventListener("focusout", function (event) {
       var menu = event.target.closest?.(selector);
