@@ -56,7 +56,8 @@
     .price small:empty { display:none; }
     .license-price-unavailable { color:#b7c6dd; font-size:16px; letter-spacing:0; }
     .license-billing { margin:16px 0 0; color:#b7c6dd; font-size:14px; }
-    .license-billing button { border:0; padding:0; background:none; color:var(--blue); font:inherit; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+    .how .license-billing button, .step a { color:var(--blue); text-decoration:underline; text-underline-offset:3px; }
+    .how .license-billing button { appearance:none; border:0 !important; padding:0; background:transparent !important; box-shadow:none !important; font:inherit; cursor:pointer; }
     .license-billing button:disabled { cursor:wait; }
     .license-billing-status { color:#ffc2c8; font-size:13px; }
     .license-billing-status:empty { display:none; }
@@ -74,10 +75,11 @@
     .usage-dashboard-total { color:#eafffd; font-size:clamp(26px,3.2vw,38px); font-weight:900; letter-spacing:-.065em; white-space:nowrap; }.usage-dashboard-total small { color:#8ea4bd; font-size:12px; letter-spacing:0; }
     .unlimited { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:16px; align-items:center; margin-top:18px; padding:21px 25px; border:1px solid rgba(255,213,109,.34); border-radius:19px; background:linear-gradient(105deg,rgba(92,66,19,.72),rgba(31,35,50,.91) 48%,rgba(15,29,50,.9)); box-shadow:0 20px 46px rgba(0,0,0,.2); }
     .unlimited h2 { margin:0; color:#ffdf8c; font-size:20px; }.unlimited p { margin:6px 0 0; color:#c7b886; font-size:12px; font-weight:700; line-height:1.45; }.unlimited strong { color:#fff1bc; font-size:29px; letter-spacing:-.05em; white-space:nowrap; }.unlimited button { padding:11px 13px; border:1px solid rgba(255,221,130,.45); border-radius:10px; color:#fff2c3; background:rgba(122,86,21,.22); font:900 11px Arial,sans-serif; cursor:pointer; }.unlimited-try { color:#2a1b00 !important; background:linear-gradient(135deg,#ffe3a1,#d6a73d) !important; }.unlimited-plan-picker { display:grid; justify-items:end; gap:7px; }.unlimited-billing-switch { display:inline-flex; align-items:center; gap:7px; color:#d9c58d; font-size:10px; font-weight:900; }.unlimited-billing-switch input { appearance:none; width:33px; height:18px; margin:0; border:1px solid rgba(255,221,130,.42); border-radius:999px; background:rgba(17,19,33,.72); cursor:pointer; }.unlimited-billing-switch input::after { display:block; width:12px; height:12px; margin:2px; border-radius:50%; background:#ffe6a2; content:""; transition:transform .18s ease; }.unlimited-billing-switch input:checked::after { transform:translateX(15px); }
-    .how { margin-top:18px; padding:26px; }.how h2 { font-size:27px; }.steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-top:21px; }.step { min-width:0; padding:14px; border:1px solid rgba(127,162,224,.16); border-radius:15px; background:rgba(7,16,30,.36); }.step span { display:grid; width:25px; height:25px; place-items:center; border-radius:8px; color:#06111a; background:linear-gradient(135deg,var(--aqua),var(--blue)); font-size:11px; font-weight:900; }.step h3 { margin:13px 0 5px; font-size:14px; }.step p { margin:0; color:var(--muted); font-size:11px; font-weight:700; line-height:1.5; }
+    .how { margin-top:18px; padding:26px; }.how h2 { font-size:27px; }.steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin-top:21px; }.step { min-width:0; padding:14px; border:1px solid rgba(127,162,224,.16); border-radius:15px; background:rgba(7,16,30,.36); }.step span { display:grid; width:25px; height:25px; place-items:center; border-radius:8px; color:#06111a; background:linear-gradient(135deg,var(--aqua),var(--blue)); font-size:11px; font-weight:900; }.step h3 { margin:13px 0 5px; font-size:14px; }.step p { margin:0; color:var(--muted); font-size:11px; font-weight:700; line-height:1.5; }
     .notice { display:none; position:fixed; bottom:25px; left:50%; z-index:10050; width:min(540px,calc(100vw - 28px)); padding:13px 18px; border:1px solid rgba(103,223,255,.42); border-radius:13px; color:#d9fffd; background:rgba(10,24,43,.97); box-shadow:0 18px 44px rgba(0,0,0,.34); font-size:12px; font-weight:800; line-height:1.4; text-align:center; transform:translateX(-50%); }.notice.show { display:block; }.notice.error { border-color:rgba(255,107,112,.58); color:#ffb7ba; }
-    @media (max-width:800px) { .page { padding:39px 14px 76px; }.bot-profile { grid-template-columns:76px minmax(0,1fr); padding:16px; }.bot-profile-avatar { width:68px; height:68px; }.bot-profile-actions { grid-column:1/-1; justify-content:flex-start; }.command-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }.store-grid { grid-template-columns:1fr; }.summary { min-height:330px; }.unlimited { grid-template-columns:1fr auto; }.unlimited button { grid-column:1/-1; }.steps { grid-template-columns:1fr; }.builder { min-height:0; }.rate-chip { display:none; } }
+    @media (max-width:800px) { .page { padding:39px 14px 76px; }.bot-profile { grid-template-columns:76px minmax(0,1fr); padding:16px; }.bot-profile-avatar { width:68px; height:68px; }.bot-profile-actions { grid-column:1/-1; justify-content:flex-start; }.command-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }.store-grid { grid-template-columns:1fr; }.summary { min-height:330px; }.unlimited { grid-template-columns:1fr auto; }.unlimited button { grid-column:1/-1; }.steps { grid-template-columns:repeat(2,minmax(0,1fr)); }.builder { min-height:0; }.rate-chip { display:none; } }
     @media (max-width:480px) { .builder,.summary,.how { border-radius:19px; }.builder,.summary { padding:21px; }.range-labels strong { font-size:36px; }.ticks span:nth-child(2),.ticks span:nth-child(4) { display:none; }.unlimited { grid-template-columns:1fr; gap:11px; }.unlimited strong { font-size:26px; }.quick-picks button { flex:1; }.hero p { font-size:13px; } }
+    @media (max-width:520px) { .steps { grid-template-columns:1fr; } }
   </style>
 </head>
 <body class="rblx-shell-page rblx-tool-atmosphere">
@@ -108,9 +110,17 @@
       <aside class="summary"><h2>Annual</h2><p class="price"><span id="license-price-year"></span><small id="license-period-year"></small></p><a class="checkout" id="license-buy-year" hidden href="./checkout?item=discord-license&amp;billing=year">Try Now</a></aside>
     </section>
     <p id="license-pricing-status" role="status">Loading subscription prices…</p>
-    <p class="license-billing">Subscriptions renew automatically. <button id="manageBotBilling" type="button">Manage or cancel in Stripe</button></p>
-    <p id="botBillingStatus" class="license-billing-status" role="status"></p>
-    <section class="how"><h2>How licenses work</h2><div class="steps"><article class="step"><span>01</span><h3>Find your key</h3><p>Your bot dashboard shows a unique 16-digit license and exact expiration time.</p></article><article class="step"><span>02</span><h3>Verify with the bot</h3><p>Paste the key into the bot’s license command. Linking a RBLXTools account is optional.</p></article></div></section>
+    <section class="how">
+      <h2>How licenses work</h2>
+      <div class="steps">
+        <article class="step"><span>01</span><h3>Purchase a license</h3><p>Choose Weekly, Monthly, or Annual and complete checkout. Copy your key from the purchase confirmation or find it later in your Bot Dashboard.</p></article>
+        <article class="step"><span>02</span><h3>Invite the bot</h3><p>Select Add to Discord above and choose the server you want to connect. You’ll need the Manage Server permission.</p></article>
+        <article class="step"><span>03</span><h3>Verify your license</h3><p>In that server, run <code>/verify license</code> and paste your purchased key into the license field.</p></article>
+        <article class="step"><span>04</span><h3>Configure your server</h3><p>Open the <a href="/bot-dashboard">Bot Dashboard</a> to turn commands on or off and review server activity.</p></article>
+      </div>
+      <p class="license-billing"><button id="manageBotBilling" type="button">Manage your billing in Stripe</button></p>
+      <p id="botBillingStatus" class="license-billing-status" role="status"></p>
+    </section>
   </div></main>
 <script src="./global-shell.js?v=20261108-catalog-links-1"></script>
   <script>
@@ -154,7 +164,7 @@
         } catch (error) {
           status.textContent = error.message || 'Stripe billing is temporarily unavailable.';
           button.disabled = false;
-          button.textContent = 'Manage or cancel in Stripe';
+          button.textContent = 'Manage your billing in Stripe';
         }
       });
       fetch('/discord-bot/profile',{credentials:'same-origin'}).then(function(response){return response.ok?response.json():null;}).then(function(profile){if(!profile||!profile.ok)return;var avatar=document.getElementById('botProfileAvatar'),invite=document.getElementById('botProfileInvite'),name=document.getElementById('botProfileName');if(profile.avatarUrl)avatar.src=profile.avatarUrl;if(profile.name)name.innerHTML=String(profile.name).replace(/[&<>"']/g,function(character){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character];})+' <span class="bot-app">APP</span>';if(profile.inviteUrl)invite.href=profile.inviteUrl;else invite.hidden=true;}).catch(function(){});
