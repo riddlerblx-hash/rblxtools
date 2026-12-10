@@ -2167,7 +2167,7 @@
           '<a class="rblx-shell-header-token-balance" id="rblxShellTokenBanner" href="./ai-tokens"><small>AI Tokens</small><strong id="rblxShellTokenBalance">' + (currentUser.aiTokens != null ? String(currentUser.aiTokens) : "0") + '</strong><span class="rblx-shell-token-bonus-popover" id="rblxShellTokenBonusPopover" hidden></span></a>' +
           '<a class="rblx-shell-header-token-balance" href="./rewards"><small>Points</small><strong id="rblxShellPointsBalance">' + (currentUser.rewardPoints != null ? String(currentUser.rewardPoints) : "0") + '</strong></a>' +
           '<a class="rblx-shell-referral-balance" href="./affiliate-marketing"><span id="rblxShellReferralBalance">$0.00</span><small>Your balance</small></a>' +
-          (shellState.currentUser && shellState.currentUser.loggedIn ? '<button class="rblx-shell-streak-trigger" type="button" data-shell-daily-streak="true" aria-label="Open daily streak" title="Daily streak"><span aria-hidden="true">📅</span></button>' : '') +
+          (shellState.currentUser && shellState.currentUser.loggedIn ? '<button class="rblx-shell-streak-trigger" type="button" data-shell-daily-streak="true" aria-label="Open daily streak" title="Daily streak"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="15" rx="3"></rect><path d="M8 3v6m8-6v6M4 11h16m-12 4h2m2 0h2m2 0h1m-9 3h2m2 0h2"></path></svg><span class="rblx-shell-notification-count" id="rblxDailyStreakBadge" aria-hidden="true" hidden>1</span></button>' : '') +
           '<details class="rblx-shell-notification-menu" id="rblxShellNotificationMenu">' +
             '<summary class="rblx-shell-notification-trigger" aria-label="Open notifications">' +
               '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 10.5a6 6 0 0 0-12 0c0 7-2.5 7-2.5 8.5h17C20.5 17.5 18 17.5 18 10.5ZM9.5 21h5"></path></svg>' +
@@ -3016,13 +3016,22 @@
     try {
       var cached = JSON.parse(sessionStorage.getItem(DAILY_STREAK_CACHE_KEY) || "null");
       var userId = String(shellState.currentUser && (shellState.currentUser.id || shellState.currentUser.userId) || "");
-      return cached && cached.userId === userId && cached.streak ? cached.streak : null;
+      return cached && cached.userId === userId && cached.day === new Date().toISOString().slice(0, 10) && cached.streak ? cached.streak : null;
     } catch (_error) { return null; }
   }
 
+  function updateDailyStreakBadge(streak) {
+    var badge = document.getElementById("rblxDailyStreakBadge");
+    if (!badge) return;
+    var claimable = Boolean(streak?.available && !streak.claimedToday && !streak.streakLost);
+    badge.hidden = !claimable;
+    badge.closest("button")?.setAttribute("aria-label", claimable ? "Daily streak, 1 reward available" : "Open daily streak");
+  }
+
   function writeDailyStreakCache(streak) {
+    updateDailyStreakBadge(streak);
     try {
-      sessionStorage.setItem(DAILY_STREAK_CACHE_KEY, JSON.stringify({ userId: String(shellState.currentUser && (shellState.currentUser.id || shellState.currentUser.userId) || ""), streak: streak }));
+      sessionStorage.setItem(DAILY_STREAK_CACHE_KEY, JSON.stringify({ userId: String(shellState.currentUser && (shellState.currentUser.id || shellState.currentUser.userId) || ""), day: new Date().toISOString().slice(0, 10), streak: streak }));
     } catch (_error) {}
   }
 
@@ -3051,9 +3060,10 @@
   }
 
   async function loadDailyStreak() {
+    var userId = shellState.currentUser?.userId;
     var payload = await authApiRequest("/api/daily-streak", { method: "GET", cache: "no-store", headers: { Authorization: "Bearer " + getToken() } });
     var streak = payload && payload.streak || {};
-    writeDailyStreakCache(streak);
+    if (shellState.currentUser?.userId === userId) writeDailyStreakCache(streak);
     return streak;
   }
 
@@ -3194,21 +3204,31 @@
       if (event.target.closest("[data-shell-daily-streak-close]") || event.target.id === "rblxDailyStreakOverlay") closeDailyStreak();
       if (event.target.closest("[data-shell-daily-claim-close]") || event.target.id === "rblxDailyClaimOverlay") { var rewardOverlay = document.getElementById("rblxDailyClaimOverlay"); if (rewardOverlay) rewardOverlay.hidden = true; document.body.classList.remove("rblx-shell-modal-open"); }
     });
-    window.setTimeout(function () {
-      if (!shellState.currentUser || !shellState.currentUser.loggedIn) return;
-      // Show an eligible check-in only once for this member and UTC calendar
-      // day. Closing it does not create another automatic popup; the calendar
-      // icon remains available for a deliberate manual open.
+    var loadedKey = "";
+    function loadStreakIndicator() {
+      if (!shellState.currentUser?.loggedIn || !shellState.currentUser?.userId) {
+        loadedKey = "";
+        updateDailyStreakBadge(null);
+        return;
+      }
+      var key = getDailyStreakAutoOpenKey();
+      if (loadedKey === key) return;
+      loadedKey = key;
+      updateDailyStreakBadge(readDailyStreakCache());
       loadDailyStreak().then(function (streak) {
-        if (!shouldAutoOpenDailyStreak(streak)) return;
+        if (getDailyStreakAutoOpenKey() !== key || !shouldAutoOpenDailyStreak(streak)) return;
         markDailyStreakAutoOpened();
         openDailyStreak(streak);
-      }).catch(function () {});
+      }).catch(function () { if (loadedKey === key) loadedKey = ""; });
       confirmStreakRestoreFromUrl();
-    }, 0);
+    }
+    document.addEventListener("rblxtools-session-ready", loadStreakIndicator);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) loadStreakIndicator(); });
+    window.setTimeout(loadStreakIndicator, 0);
   }
 
   function bindDailyStreakTrigger() {
+    updateDailyStreakBadge(readDailyStreakCache());
     Array.prototype.slice.call(document.querySelectorAll("[data-shell-daily-streak]")).forEach(function (button) {
       if (button.dataset.dailyStreakBound) return;
       button.dataset.dailyStreakBound = "true";
@@ -3217,20 +3237,53 @@
   }
 
   function initHeaderMenus() {
-    var menus = Array.prototype.slice.call(document.querySelectorAll(".rblx-header-menu"));
-    menus.forEach(function (menu) {
-      if (menu.dataset.headerMenuBound === "true") return;
-      menu.dataset.headerMenuBound = "true";
-      var summary = menu.querySelector("summary");
-      if (!summary) return;
-      summary.addEventListener("click", function (event) {
-        event.preventDefault();
-        event.stopPropagation();
-        var shouldOpen = !menu.hasAttribute("open");
-        menus.forEach(function (otherMenu) { otherMenu.removeAttribute("open"); });
-        if (shouldOpen) menu.setAttribute("open", "");
+    var selector = "details.rblx-header-menu, details.rblx-shell-profile-menu, details.rblx-shell-notification-menu, details.rblx-shell-admin-preview";
+    var closeTimers = new WeakMap();
+    function clearClose(menu) {
+      window.clearTimeout(closeTimers.get(menu));
+      closeTimers.delete(menu);
+    }
+    function openMenu(menu) {
+      document.querySelectorAll(selector).forEach(function (other) {
+        if (other === menu) return;
+        clearClose(other);
+        other.open = false;
       });
-      menu.addEventListener("click", function (event) { event.stopPropagation(); });
+      menu.open = true;
+    }
+    var hoverSupported = window.matchMedia("(any-hover: hover) and (any-pointer: fine)");
+    function isMouse(event) { return event.pointerType === "mouse" && hoverSupported.matches; }
+    document.addEventListener("pointerover", function (event) {
+      if (!isMouse(event)) return;
+      var menu = event.target.closest?.(selector);
+      if (!menu) return;
+      clearClose(menu);
+      if (!menu.contains(event.relatedTarget)) openMenu(menu);
+    });
+    document.addEventListener("pointerout", function (event) {
+      if (!isMouse(event)) return;
+      var menu = event.target.closest?.(selector);
+      if (!menu || menu.contains(event.relatedTarget)) return;
+      clearClose(menu);
+      closeTimers.set(menu, window.setTimeout(function () {
+        closeTimers.delete(menu);
+        if (!menu.matches(":has(:focus-visible)")) menu.open = false;
+      }, 110));
+    });
+    document.addEventListener("focusout", function (event) {
+      var menu = event.target.closest?.(selector);
+      if (menu && !menu.contains(event.relatedTarget) && !menu.matches(":hover")) menu.open = false;
+    });
+    document.addEventListener("click", function (event) {
+      var summary = event.target.closest?.("summary");
+      var menu = summary?.parentElement;
+      if (!menu?.matches(selector)) return;
+      event.preventDefault();
+      clearClose(menu);
+      var mouseClick = isMouse(event) || (!event.pointerType && hoverSupported.matches && menu.matches(":hover"));
+      if (mouseClick && event.detail > 0) openMenu(menu);
+      else if (menu.open) menu.open = false;
+      else openMenu(menu);
     });
   }
 
