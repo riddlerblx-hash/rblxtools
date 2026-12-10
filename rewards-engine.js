@@ -1,6 +1,7 @@
 "use strict";
 
-const dailyQuests = require("./daily-quests");
+const questCatalog = require("./daily-quests");
+const QUEST_SCHEDULES = ["daily", "weekly", "monthly"];
 
 // Canonical 365-day streak plan supplied by RBLXTools.  XP is intentionally
 // stored as the approved curve rather than calculated in the browser.
@@ -44,7 +45,7 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
       { key: "emerald", name: "Emerald", requiredXp: 1500000, cashbackPercent: 10, tone: "emerald" },
       { key: "obsidian", name: "Obsidian", requiredXp: 3000000, cashbackPercent: 11, tone: "obsidian" },
     ],
-    quests: { daily: dailyQuests, weekly: [], monthly: [], global: [], milestones: [] },
+    quests: { ...questCatalog, global: [], milestones: [] },
     products: { default: { cashbackEligible: true, cashbackMultiplier: 1, purchaseXpMultiplier: 1 } },
   };
 
@@ -52,13 +53,9 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
   const iso = () => now().toISOString();
   // Streaks are calendar-day rewards, not rolling 24-hour timers. Use the
   // site's configured calendar so a member can claim again at local midnight.
+  const dayFormatter = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   const utcDay = (date = now()) => {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(date).reduce((all, part) => {
+    const parts = dayFormatter.formatToParts(date).reduce((all, part) => {
       if (part.type !== "literal") all[part.type] = part.value;
       return all;
     }, {});
@@ -118,29 +115,77 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     return { awarded: true, entry };
   }
 
-  function dailyProgress(state, userId, plan, window) {
-    const quests = state.config.quests.daily.filter((quest) => !quest.plan || plan === "plus" || plan === "pro");
-    const events = new Map();
-    for (const entry of state.xpLedger) {
-      if (entry.userId !== String(userId) || entry.metadata?.questDay !== window) continue;
-      if (!events.has(entry.action)) events.set(entry.action, []);
-      events.get(entry.action).push(entry);
+  const dayMs = 86400000;
+  const dayKey = (epoch) => new Date(epoch).toISOString().slice(0, 10);
+  let cachedQuestPeriods;
+
+  function localMidnight(day) {
+    const nominal = Date.parse(day);
+    let low = (nominal - dayMs) / 1000;
+    let high = (nominal + dayMs) / 1000;
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (utcDay(new Date(middle * 1000)) < day) low = middle;
+      else high = middle;
     }
-    const progress = quests.filter((quest) => quest.action !== "daily_complete").map((quest) => {
-      const matches = (events.get(quest.action) || []).filter(({ metadata = {} }) => Object.entries(quest.match || {}).every(([key, value]) => Array.isArray(value) ? value.includes(metadata[key]) : metadata[key] === value));
-      const count = quest.distinct ? new Set(matches.map(({ metadata }) => metadata?.[quest.distinct]).filter(Boolean)).size : matches.length;
-      return { ...quest, progress: Math.min(quest.target, count) };
-    });
-    const finalQuest = quests.find((quest) => quest.action === "daily_complete");
-    if (finalQuest) progress.push({ ...finalQuest, target: progress.length, progress: progress.filter((quest) => quest.progress >= quest.target).length });
-    return progress;
+    return new Date(high * 1000).toISOString();
   }
 
-  function completeQuests(state, userId, plan) {
-    const window = utcDay();
-    for (const quest of dailyProgress(state, userId, plan, window)) {
-      if (quest.progress < quest.target) continue;
-      award(state, { userId, sourceKey: `quest:daily:${quest.key}:${window}:${userId}`, action: "quest_reward", title: `${quest.title} completed`, amount: quest.xp, note: "daily quest", metadata: { questKey: quest.key, kind: "daily", window } });
+  function questPeriods() {
+    const today = utcDay();
+    if (cachedQuestPeriods?.daily.start === today) return cachedQuestPeriods;
+    const epoch = Date.parse(today);
+    const date = new Date(epoch);
+    const monday = epoch - ((date.getUTCDay() + 6) % 7) * dayMs;
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth();
+    const period = (start, next, index) => ({ start: dayKey(start), resetAt: localMidnight(dayKey(next)), index });
+    cachedQuestPeriods = {
+      daily: period(epoch, epoch + dayMs, Math.floor(epoch / dayMs)),
+      weekly: period(monday, monday + 7 * dayMs, Math.floor(monday / (7 * dayMs))),
+      monthly: period(Date.UTC(year, month), Date.UTC(year, month + 1), year * 12 + month),
+    };
+    return cachedQuestPeriods;
+  }
+
+  function questProgress(state, userId, plan, periods) {
+    const events = new Map();
+    const earliestStart = periods.weekly.start < periods.monthly.start ? periods.weekly.start : periods.monthly.start;
+    for (const entry of state.xpLedger) {
+      const day = entry.metadata?.questDay;
+      if (entry.userId !== String(userId) || !day || day < earliestStart || day > periods.daily.start) continue;
+      if (!events.has(entry.action)) events.set(entry.action, []);
+      events.get(entry.action).push(entry.metadata);
+    }
+    const paid = plan === "plus" || plan === "pro";
+    return Object.fromEntries(QUEST_SCHEDULES.map((kind) => {
+      const period = periods[kind];
+      const pool = state.config.quests[kind].filter((quest) => !quest.plan || paid);
+      const startIndex = ((period.index * 3) % pool.length + pool.length) % pool.length;
+      const lineup = Array.from({ length: Math.min(3, pool.length) }, (_, index) => pool[(startIndex + index) % pool.length]);
+      const progress = lineup.filter((quest) => quest.action !== "daily_complete").map((quest) => {
+        const matches = (events.get(quest.action) || []).filter((metadata) => metadata.questDay >= period.start && Object.entries(quest.match || {}).every(([key, value]) => Array.isArray(value) ? value.includes(metadata[key]) : metadata[key] === value));
+        const count = quest.distinct ? new Set(matches.map((metadata) => metadata[quest.distinct]).filter(Boolean)).size : matches.length;
+        return { ...quest, progress: Math.min(quest.target, count) };
+      });
+      const finalQuest = lineup.find((quest) => quest.action === "daily_complete");
+      if (finalQuest) progress.push({ ...finalQuest, target: progress.length, progress: progress.filter((quest) => quest.progress >= quest.target).length });
+      return [kind, progress];
+    }));
+  }
+
+  function questSourceKey(kind, quest, period, userId) {
+    return ["quest", kind, quest.key, period.start, userId].join(":");
+  }
+
+  function completeQuests(state, userId, plan, periods = questPeriods(), progress = questProgress(state, userId, plan, periods)) {
+    if (!plan) return;
+    for (const kind of QUEST_SCHEDULES) {
+      for (const quest of progress[kind]) {
+        if (quest.progress < quest.target) continue;
+        const window = periods[kind].start;
+        award(state, { userId, sourceKey: questSourceKey(kind, quest, periods[kind], userId), action: "quest_reward", title: quest.title + " completed", amount: quest.xp, note: kind + " quest", metadata: { questKey: quest.key, kind, window } });
+      }
     }
   }
 
@@ -267,7 +312,6 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
       const error = new Error("Today’s streak reward has already been claimed."); error.statusCode = 409; throw error;
     }
     member.lastDailyRewardDate = today;
-    completeQuests(state, userId);
     saveState(state);
     return { ...reward, overview: buildOverviewFromState(state, userId) };
   }
@@ -323,7 +367,6 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
       cashback = { id: randomUUID(), userId: String(userId), sourceId: String(sourceId), paymentIntentId: String(paymentIntentId || ""), productType, title: `${cashbackTier.cashbackPercent}% rake back — ${title}`, externalPaidCents: cents, cashbackCents, ratePercent: cashbackTier.cashbackPercent, multiplier, status: "pending", createdAt: iso(), availableAt: new Date(now().getTime() + Math.max(0, Number(config.pendingCashbackDays) || 0) * 86400000).toISOString(), metadata };
       state.cashbackLedger.push(cashback);
     }
-    if (xpResult.awarded) completeQuests(state, userId);
     saveState(state);
     return { awarded: xpResult.awarded, cashback, overview: buildOverviewFromState(state, userId) };
   }
@@ -344,15 +387,22 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     const ordered = config.ranks.slice().sort((a, b) => a.requiredXp - b.requiredXp);
     const currentIndex = ordered.findIndex((item) => item.key === rank.key);
     const nextRank = ordered[currentIndex + 1] || null;
-    const window = utcDay();
-    const daily = questPlan ? dailyProgress(state, userId, questPlan, window).map((quest) => ({
-      ...quest, completed: state.xpLedger.some((entry) => entry.sourceKey === `quest:daily:${quest.key}:${window}:${userId}`),
-    })) : [];
+    const periods = questPlan ? questPeriods() : null;
+    const quests = { daily: [], weekly: [], monthly: [], global: [], milestones: [] };
+    const questResetAt = {};
+    if (periods) {
+      const progress = questProgress(state, userId, questPlan, periods);
+      const awarded = new Set(state.xpLedger.filter((entry) => entry.userId === String(userId) && entry.action === "quest_reward").map((entry) => entry.sourceKey));
+      for (const kind of QUEST_SCHEDULES) {
+        questResetAt[kind] = periods[kind].resetAt;
+        quests[kind] = progress[kind].map((quest) => ({ ...quest, completed: awarded.has(questSourceKey(kind, quest, periods[kind], userId)) }));
+      }
+    }
     const cashbacks = state.cashbackLedger.filter((entry) => entry.userId === String(userId));
     return {
       rank, ranks: ordered, cashbackTier, cashbackTiers: (Array.isArray(config.cashbackTiers) && config.cashbackTiers.length ? config.cashbackTiers : config.ranks).slice().sort((a, b) => a.requiredXp - b.requiredXp), lifetimeXp: member.lifetimeXp, currentStreak: member.currentStreak, longestStreak: member.longestStreak, lastQualifyingActivityDate: member.lastQualifyingActivityDate,
       nextRank, xpToNextRank: nextRank ? Math.max(0, nextRank.requiredXp - member.lifetimeXp) : 0,
-      quests: { daily, weekly: [], monthly: [], global: [], milestones: [] },
+      quests, questResetAt,
       cashback: { pendingCents: cashbacks.filter((entry) => entry.status === "pending").reduce((sum, entry) => sum + entry.cashbackCents, 0), availableCents: cashbacks.filter((entry) => entry.status === "available").reduce((sum, entry) => sum + entry.cashbackCents, 0), lifetimeCents: cashbacks.filter((entry) => entry.status !== "reversed").reduce((sum, entry) => sum + entry.cashbackCents, 0), ledger: cashbacks.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 50) },
       xpLedger: state.xpLedger.filter((entry) => entry.userId === String(userId)).slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 75),
     };
