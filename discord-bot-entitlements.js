@@ -10,7 +10,21 @@ const STORE_PATH = path.join(STATE_DIR, "discord-bot-entitlements.json");
 const CLAIM_CODE_TTL_MS = 10 * 60 * 1000;
 const ACTIVITY_RETENTION_DAYS = 366;
 const BOT_COMMANDS = ["clothing", "ugc", "media", "audio", "animations", "robux", "tools"];
+const PAID_BOT_COMMAND_PLANS = Object.freeze({ animations: "plus" });
 let writeQueue = Promise.resolve();
+
+function getDiscordCommandRequiredPlan(command) {
+  return Object.hasOwn(PAID_BOT_COMMAND_PLANS, command) ? PAID_BOT_COMMAND_PLANS[command] : null;
+}
+
+function meetsDiscordCommandPlan(membership, requiredPlan) {
+  return Boolean(membership?.premiumActive && (membership.plan === requiredPlan ||
+    (requiredPlan === "plus" && membership.plan === "pro")));
+}
+
+function normalizeSharedPaidCommands(value) {
+  return [...new Set((Array.isArray(value) ? value : []).filter((name) => getDiscordCommandRequiredPlan(name)))];
+}
 
 function emptyStore() {
   return { unlimitedByAppUserId: {}, useCreditsByAppUserId: {}, processedUseCheckoutIds: {}, licensesByCode: {}, processedLicenseCheckoutIds: {}, claimCodesByCode: {}, serversByGuildId: {}, dashboardDraftsByAppUserId: {}, accountOverviewPreferencesByAppUserId: {} };
@@ -110,7 +124,7 @@ function dayDifference(fromDate, toDate) { const from = Date.parse(String(fromDa
 function timeUntilUtcMidnight() { const now = new Date(); const reset = new Date(now); reset.setUTCHours(24, 0, 0, 0); const minutes = Math.max(1, Math.ceil((reset - now) / 60000)); return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m"; }
 function stackedDailyBank(server, memberId, dailyLimit, dateKey) { const saved = server.userDailyUseBanks && typeof server.userDailyUseBanks === "object" ? server.userDailyUseBanks[memberId] : null; const remaining = Math.max(0, Number(saved?.remaining)); const elapsedDays = saved ? dayDifference(saved.lastResetDate, dateKey) : 0; return saved ? { remaining: remaining + elapsedDays * dailyLimit, capacity: Math.max(dailyLimit, remaining + elapsedDays * dailyLimit), lastResetDate: dateKey } : { remaining: dailyLimit, capacity: dailyLimit, lastResetDate: dateKey }; }
 function advanceStackedDailyBank(server, memberId, dailyLimit, dateKey) { const bank = stackedDailyBank(server, memberId, dailyLimit, dateKey); server.userDailyUseBanks = server.userDailyUseBanks && typeof server.userDailyUseBanks === "object" ? server.userDailyUseBanks : {}; server.userDailyUseBanks[memberId] = bank; return bank; }
-function dashboardDraft(source) { const value = source && typeof source === "object" ? source : {}; return { perUserLimit: Math.max(0, Number(value.perUserLimit ?? value.perUserDailyLimit ?? 0)), userLimitEnabled: Boolean(value.userLimitEnabled ?? value.dailyLimitEnabled), userLimitPeriod: normalizeUsagePeriod(value.userLimitPeriod), userLimitStackingEnabled: Boolean(value.userLimitStackingEnabled), roleDailyLimits: normalizeRoleDailyLimits(value.roleDailyLimits), roleDailyLimitsEnabled: Boolean(value.roleDailyLimitsEnabled), roleLimitPeriod: normalizeUsagePeriod(value.roleLimitPeriod), paused: Boolean(value.paused), blockedCommands: normalizeBlockedCommands(value.blockedCommands), alertsEnabled: Boolean(value.alertsEnabled), alertThresholds: normalizeAlertThresholds(value.alertThresholds), alertChannelId: String(value.alertChannelId || ""), usageCounterChannelId: String(value.usageCounterChannelId || "") }; }
+function dashboardDraft(source) { const value = source && typeof source === "object" ? source : {}; return { perUserLimit: Math.max(0, Number(value.perUserLimit ?? value.perUserDailyLimit ?? 0)), userLimitEnabled: Boolean(value.userLimitEnabled ?? value.dailyLimitEnabled), userLimitPeriod: normalizeUsagePeriod(value.userLimitPeriod), userLimitStackingEnabled: Boolean(value.userLimitStackingEnabled), roleDailyLimits: normalizeRoleDailyLimits(value.roleDailyLimits), roleDailyLimitsEnabled: Boolean(value.roleDailyLimitsEnabled), roleLimitPeriod: normalizeUsagePeriod(value.roleLimitPeriod), paused: Boolean(value.paused), blockedCommands: normalizeBlockedCommands(value.blockedCommands), sharedPaidCommands: normalizeSharedPaidCommands(value.sharedPaidCommands), alertsEnabled: Boolean(value.alertsEnabled), alertThresholds: normalizeAlertThresholds(value.alertThresholds), alertChannelId: String(value.alertChannelId || ""), usageCounterChannelId: String(value.usageCounterChannelId || "") }; }
 
 function buildDashboard(store, appUserId) {
   const userId = String(appUserId || "").trim();
@@ -230,7 +244,13 @@ async function activateDiscordBotLicense({ code, guildId, guildName }) {
     const current = store.serversByGuildId[normalizedGuildId];
     if (current && activeLicense(store, current.licenseCode) && String(current.licenseCode).toUpperCase() !== normalizedCode && !current.unclaimedAt) { const error = new Error("This Discord server already has a verified license."); error.statusCode = 409; throw error; }
     const server = current || { guildId: normalizedGuildId, appUserId: String(license.appUserId || ""), usedUses: 0, totalUses: 0, dailyUserUseCounts: {}, ...dashboardDraft({}) };
-    server.appUserId = String(license.appUserId || server.appUserId || "");
+    const ownerId = String(license.appUserId || server.appUserId || "");
+    if (!current || current.unclaimedAt || current.appUserId !== ownerId) {
+      const draft = dashboardDraft(store.dashboardDraftsByAppUserId[ownerId]);
+      server.blockedCommands = draft.blockedCommands;
+      server.sharedPaidCommands = draft.sharedPaidCommands;
+    }
+    server.appUserId = ownerId;
     server.licenseCode = normalizedCode;
     server.guildName = String(guildName || server.guildName || "Discord server").slice(0, 120);
     server.claimedAt = server.claimedAt || new Date().toISOString();
@@ -335,23 +355,47 @@ async function updateServerSettings({ appUserId, guildId, perUserLimit, userLimi
   return updateStore((store) => { const server = store.serversByGuildId[normalizedGuildId]; if (!server || server.appUserId !== userId || server.unclaimedAt) { const error = new Error("You do not manage that Discord server."); error.statusCode = 403; throw error; } server.perUserLimit = limit; server.userLimitEnabled = Boolean(userLimitEnabled); server.userLimitPeriod = normalizeUsagePeriod(userLimitPeriod); server.userLimitStackingEnabled = Boolean(userLimitStackingEnabled); server.roleDailyLimits = normalizeRoleDailyLimits(roleDailyLimits); server.roleDailyLimitsEnabled = Boolean(roleDailyLimitsEnabled); server.roleLimitPeriod = normalizeUsagePeriod(roleLimitPeriod); addAudit(server, "limits_updated", "Usage limits updated"); server.updatedAt = new Date().toISOString(); return buildDashboard(store, userId); });
 }
 
-async function setServerCommandEnabled({ appUserId, guildId, command, enabled }) {
+async function setServerCommandEnabled({ appUserId, guildId, command, enabled, membership }) {
   const userId = String(appUserId || "").trim();
   const serverId = String(guildId || "").trim();
-  if (!userId || !/^\d+$/.test(serverId) || !BOT_COMMANDS.includes(command) || typeof enabled !== "boolean") {
+  if (!userId || (serverId && !/^\d+$/.test(serverId)) || !BOT_COMMANDS.includes(command) || typeof enabled !== "boolean") {
     throw Object.assign(new Error("Choose a valid server command."), { statusCode: 400 });
   }
+  const requiredPlan = getDiscordCommandRequiredPlan(command);
+  if (requiredPlan && enabled && !meetsDiscordCommandPlan(membership, requiredPlan)) {
+    const planLabel = requiredPlan === "pro" ? "Pro" : "Plus or Pro";
+    throw Object.assign(new Error("An active RBLXTools " + planLabel + " subscription is required to share this command."), { statusCode: 403 });
+  }
+  function updateCommandList(settings) {
+    const field = requiredPlan ? "sharedPaidCommands" : "blockedCommands";
+    const commands = new Set(requiredPlan ? normalizeSharedPaidCommands(settings[field]) : normalizeBlockedCommands(settings[field]));
+    const shouldInclude = requiredPlan ? enabled : !enabled;
+    if (commands.has(command) === shouldInclude) return false;
+    if (shouldInclude) commands.add(command);
+    else commands.delete(command);
+    settings[field] = [...commands];
+    return true;
+  }
   return updateStore((store) => {
+    if (!serverId) {
+      const dashboard = buildDashboard(store, userId);
+      if (!dashboard.license) {
+        throw Object.assign(new Error("An active Discord bot license is required to save command settings."), { statusCode: 403 });
+      }
+      if (dashboard.server) {
+        throw Object.assign(new Error("Your server is connected. Refresh the dashboard to edit its commands."), { statusCode: 409 });
+      }
+      const draft = dashboard.draftSettings;
+      updateCommandList(draft);
+      store.dashboardDraftsByAppUserId[userId] = draft;
+      return { command, enabled };
+    }
     const server = store.serversByGuildId[serverId];
     if (!server || server.appUserId !== userId || server.unclaimedAt ||
         !(server.licenseCode ? activeLicense(store, server.licenseCode) : buildDashboard(store, userId).access)) {
       throw Object.assign(new Error("You do not manage an active bot license for that server."), { statusCode: 403 });
     }
-    const blocked = new Set(normalizeBlockedCommands(server.blockedCommands));
-    if (blocked.has(command) === enabled) {
-      if (enabled) blocked.delete(command);
-      else blocked.add(command);
-      server.blockedCommands = Array.from(blocked);
+    if (updateCommandList(server)) {
       addAudit(server, "command_updated", "/" + command + (enabled ? " enabled" : " disabled"));
       server.updatedAt = new Date().toISOString();
     }
@@ -389,7 +433,7 @@ async function getDiscordServerAccess(guildId) {
 
 async function getDiscordServerCommandPolicy({ guildId, commandName }) {
   const normalizedGuildId = String(guildId || "").trim(); const command = String(commandName || "").trim().toLowerCase();
-  if (!/^\d+$/.test(normalizedGuildId) || !BOT_COMMANDS.includes(command)) return { blocked: false };
+  if (!/^\d+$/.test(normalizedGuildId) || !BOT_COMMANDS.includes(command) || getDiscordCommandRequiredPlan(command)) return { blocked: false };
   const server = (await readStore()).serversByGuildId[normalizedGuildId];
   return { blocked: Boolean(server && !server.unclaimedAt && normalizeBlockedCommands(server.blockedCommands).includes(command)) };
 }
@@ -417,7 +461,7 @@ async function consumeDiscordServerUse({ guildId, discordUserId, discordRoleIds,
   return updateStore((store) => {
     const server = store.serversByGuildId[normalizedGuildId]; if (!server || server.unclaimedAt) { const error = new Error("This server has not been claimed in the RBLXTools Bot dashboard."); error.statusCode = 403; throw error; }
     const dashboard = buildDashboard(store, server.appUserId); if (!dashboard.access) { const error = new Error("This server no longer has an active RBLXTools Bot entitlement."); error.statusCode = 403; throw error; }
-    const command = String(commandName || "").trim().toLowerCase(); if (server.paused) { const error = new Error("RBLXTools downloads are currently paused for this server."); error.statusCode = 403; throw error; } if (normalizeBlockedCommands(server.blockedCommands).includes(command)) { const error = new Error("This RBLXTools command has been disabled for this server."); error.statusCode = 403; throw error; }
+    const command = String(commandName || "").trim().toLowerCase(); if (server.paused) { const error = new Error("RBLXTools downloads are currently paused for this server."); error.statusCode = 403; throw error; } if (!getDiscordCommandRequiredPlan(command) && normalizeBlockedCommands(server.blockedCommands).includes(command)) { const error = new Error("This RBLXTools command has been disabled for this server."); error.statusCode = 403; throw error; }
     const dateKey = new Date().toISOString().slice(0, 10); const dailyCounts = server.dailyUserUseCounts && typeof server.dailyUserUseCounts === "object" ? server.dailyUserUseCounts : {}; Object.keys(dailyCounts).forEach((key) => { if (key !== dateKey) delete dailyCounts[key]; }); const activity = trimActivity(server);
     const today = dailyCounts[dateKey] && typeof dailyCounts[dateKey] === "object" ? dailyCounts[dateKey] : {}; const alreadyUsed = Math.max(0, Number(today[memberId] || 0)); const useCountFor = (period) => period === "daily" ? alreadyUsed : periodUseCount(activity, dateKey, memberId, period === "weekly" ? "week" : "month"); const userPeriod = normalizeUsagePeriod(server.userLimitPeriod); const rolePeriod = normalizeUsagePeriod(server.roleLimitPeriod); const userLimit = Boolean(server.userLimitEnabled ?? server.dailyLimitEnabled) ? Math.max(0, Number(server.perUserLimit ?? server.perUserDailyLimit ?? 0)) : 0; const roleLimit = server.roleDailyLimitsEnabled ? normalizeRoleDailyLimits(server.roleDailyLimits).filter((entry) => memberRoleIds.has(entry.roleId)).reduce((highest, entry) => Math.max(highest, entry.dailyLimit), 0) : 0;
     const stacked = Boolean(server.userLimitStackingEnabled) && userPeriod === "daily";
@@ -430,4 +474,4 @@ async function consumeDiscordServerUse({ guildId, discordUserId, discordRoleIds,
   });
 }
 
-module.exports = { setServerCommandEnabled, assertDiscordBotEntitlementStoreWritable, activateDiscordBotLicense, claimDiscordServer, consumeDiscordServerUse, createServerClaimCode, expireDiscordBotLicense, getAccountOverviewPreference, getBotDashboard, getDiscordServerAccess, getDiscordServerCommandPolicy, getDiscordServerUsageSummary, getPurchasedUses, getUnlimitedSubscription, getUsageCounterSnapshots, grantAdminDiscordBotLicense, grantComplimentaryUnlimited, grantComplimentaryUses, grantPurchasedUses, grantDiscordBotLicense, isUnlimitedActive, listDiscordBotLicenses, setAccountOverviewPreference, setUnlimitedSubscription, updateServerSettings, updateServerControls, syncDiscordServerChannels, setDiscordServerUsageCounter, resetMemberDailyUse, unclaimServer, verifyDiscordBotLicense };
+module.exports = { PAID_BOT_COMMAND_PLANS, getDiscordCommandRequiredPlan, meetsDiscordCommandPlan, setServerCommandEnabled, assertDiscordBotEntitlementStoreWritable, activateDiscordBotLicense, claimDiscordServer, consumeDiscordServerUse, createServerClaimCode, expireDiscordBotLicense, getAccountOverviewPreference, getBotDashboard, getDiscordServerAccess, getDiscordServerCommandPolicy, getDiscordServerUsageSummary, getPurchasedUses, getUnlimitedSubscription, getUsageCounterSnapshots, grantAdminDiscordBotLicense, grantComplimentaryUnlimited, grantComplimentaryUses, grantPurchasedUses, grantDiscordBotLicense, isUnlimitedActive, listDiscordBotLicenses, setAccountOverviewPreference, setUnlimitedSubscription, updateServerSettings, updateServerControls, syncDiscordServerChannels, setDiscordServerUsageCounter, resetMemberDailyUse, unclaimServer, verifyDiscordBotLicense };

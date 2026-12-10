@@ -60,6 +60,9 @@ const {
   setAccountOverviewPreference,
   setUnlimitedSubscription,
   updateServerSettings,
+  PAID_BOT_COMMAND_PLANS,
+  getDiscordCommandRequiredPlan,
+  meetsDiscordCommandPlan,
   setServerCommandEnabled,
   updateServerControls,
   syncDiscordServerChannels,
@@ -5682,9 +5685,36 @@ async function requireDiscordToolsServiceIdentity(req) {
   return { discordUserId, appUserId: String(link.appUserId) };
 }
 
+async function requireDiscordPaidCommandAccess(req, command) {
+  requireDiscordToolsServiceSecret(req);
+  const requiredPlan = getDiscordCommandRequiredPlan(command);
+  const discordUserId = String(req.get("X-RBLXTools-Discord-User-Id") || "").trim();
+  const guildId = String(req.get("X-RBLXTools-Discord-Guild-Id") || "").trim();
+  if (!requiredPlan || !/^\d+$/.test(discordUserId) || !/^\d+$/.test(guildId)) {
+    throw Object.assign(new Error("Invalid Discord tools request."), { statusCode: 401 });
+  }
+  const access = await getDiscordServerAccess(guildId);
+  if (!access.allowed && guildId !== OFFICIAL_DISCORD_GUILD_ID) {
+    throw Object.assign(new Error(access.reason || "Verify an active Discord Bot license in this server first."), { statusCode: 403 });
+  }
+  if (access.allowed && access.server?.sharedPaidCommands?.includes(command)) {
+    const owner = await getAuthUserById(access.appUserId);
+    if (owner && meetsDiscordCommandPlan(await resolveMembershipSnapshot(owner), requiredPlan)) return owner;
+  }
+  const link = await getDiscordLinkByUserId(discordUserId);
+  const member = link?.appUserId ? await getAuthUserById(link.appUserId) : null;
+  if (!member) {
+    throw Object.assign(new Error("Link your Discord account to RBLXTools in Account Settings, then try again: <https://www.rblxtools.net/account-settings>"), { statusCode: 403 });
+  }
+  if (meetsDiscordCommandPlan(await resolveMembershipSnapshot(member), requiredPlan)) return member;
+  const planLabel = requiredPlan === "pro" ? "Pro" : "Plus or Pro";
+  throw Object.assign(new Error("This command requires an active RBLXTools " + planLabel + " subscription: <https://www.rblxtools.net/subscriptions>"), { statusCode: 403 });
+}
+
 async function requireActivePlusUser(req) {
-  const discordMember = await getDiscordToolsProMember(req);
-  if (discordMember) return discordMember;
+  if (req.get("X-RBLXTools-Tools-Secret") || req.get("X-RBLXTools-Discord-User-Id")) {
+    return requireDiscordPaidCommandAccess(req, "animations");
+  }
 
   const user = await requireAuthenticatedUser(req);
   const membership = await resolveMembershipSnapshot(user);
@@ -11743,6 +11773,10 @@ app.get("/discord-bot/dashboard", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req);
     const dashboard = applyDashboardAdminAccess(await getBotDashboard(user.id), user);
+    const membership = dashboard.access ? await resolveMembershipSnapshot(user) : null;
+    dashboard.paidCommandPlans = PAID_BOT_COMMAND_PLANS;
+    dashboard.shareablePaidCommands = Object.keys(PAID_BOT_COMMAND_PLANS).filter((name) =>
+      meetsDiscordCommandPlan(membership, PAID_BOT_COMMAND_PLANS[name]));
     dashboard.discordLinked = Boolean(await getDiscordLinkByAppUserId(user.id));
     const inviteUrl = /^\d+$/.test(DISCORD_TOOLS_BOT_CLIENT_ID)
       ? `https://discord.com/oauth2/authorize?client_id=${DISCORD_TOOLS_BOT_CLIENT_ID}&scope=bot%20applications.commands&permissions=35856`
@@ -11793,8 +11827,11 @@ app.post("/discord-bot/dashboard/server-settings", async (req, res) => {
 app.patch("/discord-bot/dashboard/commands/:command", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req);
+    const enabled = req.body?.enabled;
+    const commandName = req.params.command;
+    const membership = enabled === true && getDiscordCommandRequiredPlan(commandName) ? await resolveMembershipSnapshot(user) : null;
     const command = await setServerCommandEnabled({
-      appUserId: user.id, guildId: req.body?.guildId, command: req.params.command, enabled: req.body?.enabled,
+      appUserId: user.id, guildId: req.body?.guildId, command: commandName, enabled, membership,
     });
     return res.json({ ok: true, ...command });
   } catch (error) {
@@ -11849,6 +11886,10 @@ app.post("/discord-bot/service/consume-use", async (req, res) => {
 
 app.post("/discord-bot/service/command-policy", async (req, res) => {
   try {
+    if (getDiscordCommandRequiredPlan(req.body?.commandName)) {
+      await requireDiscordPaidCommandAccess(req, req.body.commandName);
+      return res.json({ ok: true, blocked: false });
+    }
     await requireDiscordToolsServiceIdentity(req);
     return res.json({ ok: true, ...(await getDiscordServerCommandPolicy({ guildId: req.body?.guildId, commandName: req.body?.commandName })) });
   } catch (error) {
@@ -13096,6 +13137,9 @@ async function handleAnimationRequest(req, res) {
   try {
     await requireActivePlusUser(req);
   } catch (error) {
+    if (req.get("X-RBLXTools-Tools-Secret") || req.get("X-RBLXTools-Discord-User-Id")) {
+      return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Could not check Discord command access." });
+    }
     return res.status(error.statusCode || 500).json({
       error: error.statusCode === 401
         ? "Log in to use Animations."

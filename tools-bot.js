@@ -27,6 +27,7 @@ const { tmpdir } = require("os");
 const { claimDiscordLink, getDiscordLinkByUserId } = require("./discord-tools-links");
 const {
   activateDiscordBotLicense,
+  getDiscordCommandRequiredPlan,
   getDiscordServerCommandPolicy,
   getDiscordServerAccess,
   verifyDiscordBotLicense,
@@ -238,6 +239,18 @@ function getAttachmentName(response, fallback) {
   return String(match ? match[1] : fallback).replace(/[\\/:*?"<>|]+/g, "-").slice(0, 180);
 }
 
+async function checkDiscordPaidCommand(interaction) {
+  const response = await fetch(buildToolUrl("/discord-bot/service/command-policy", {}), {
+    method: "POST",
+    headers: { ...getToolRequestHeaders(interaction.user.id, interaction.guildId), "Content-Type": "application/json" },
+    body: JSON.stringify({ commandName: interaction.commandName }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.ok || result.blocked) {
+    throw new Error(result?.error || "Could not check your access to this Discord command. Please try again.");
+  }
+}
+
 async function getDownloadAttachment(url, fallbackName, discordUserId, guildId) {
   const response = await fetch(url, { headers: getToolRequestHeaders(discordUserId, guildId) });
   if (!response.ok) {
@@ -443,7 +456,8 @@ async function syncGuildCommands(applicationId, guild) {
 async function handleChatInput(interaction) {
   if (!interaction.isChatInputCommand()) return;
   console.log("[tools-bot] received /" + interaction.commandName + " from " + interaction.user.id);
-  await interaction.deferReply({ ephemeral: interaction.commandName === "verify" || interaction.commandName === "check" });
+  const paidCommand = Boolean(getDiscordCommandRequiredPlan(interaction.commandName));
+  await interaction.deferReply({ ephemeral: paidCommand || interaction.commandName === "verify" || interaction.commandName === "check" });
 
   if (toolDefinitions[interaction.commandName]) {
     try {
@@ -456,11 +470,17 @@ async function handleChatInput(interaction) {
         const access = await getDiscordServerAccess(interaction.guildId);
         if (!access.allowed) throw new Error(access.reason || "Verify an active RBLXTools Bot license for this server first.");
       }
-      const policy = await getDiscordServerCommandPolicy({ guildId: interaction.guildId, commandName: interaction.commandName });
-      if (policy.blocked) throw new Error("This RBLXTools command has been disabled for this server.");
+      if (paidCommand) {
+        await checkDiscordPaidCommand(interaction);
+      } else {
+        const policy = await getDiscordServerCommandPolicy({ guildId: interaction.guildId, commandName: interaction.commandName });
+        if (policy.blocked) throw new Error("This RBLXTools command has been disabled for this server.");
+      }
 
       const officialUsage = inOfficialGuild ? await checkOfficialToolUsage(interaction.user.id) : null;
-      if (officialUsage && !officialUsage.allowed) throw new Error(officialUsage.message);
+      if (officialUsage && !officialUsage.allowed) {
+        throw new Error(paidCommand ? "You reached your daily tool limit for this server. Try again after 12:00 AM UTC." : officialUsage.message);
+      }
 
       const assetId = String(interaction.options.getString("asset-id", true) || "").trim();
       if (!/^\d+$/.test(assetId)) {
