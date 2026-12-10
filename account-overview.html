@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/page-ready-v1.js"></script>
+  <script async src="/page-ready-v2.js"></script>
   <script>(function () { var dedicated = ["/account-settings", "/payments-billing", "/promotions", "/affiliate-marketing", "/quests-levels", "/rake-back", "/my-transactions", "/bot-dashboard"]; if (dedicated.indexOf((window.location.pathname || "").replace(/\/+$/, "")) !== -1) document.documentElement.classList.add("rblx-dedicated-account-page"); }());</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -4324,7 +4324,9 @@
       els.acctGatePlansButton.addEventListener("click", function () { redirectTop(PLANS_PAGE_URL); });
 
       var accountReady = loadCurrentUser();
-      if (!cachedAccountSnapshot) window.RBLXToolsPageReady?.until(accountReady);
+      if (!cachedAccountSnapshot) {
+        window.RBLXToolsPageReady ? window.RBLXToolsPageReady.until(accountReady) : (window.RBLXToolsPendingPages ||= []).push(accountReady);
+      }
     }());
   </script>
 </body>

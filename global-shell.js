@@ -5558,7 +5558,7 @@
   }
 
   function prefetchShellPage(href) {
-    if (!href) return;
+    if (!href || navigator.connection?.saveData) return;
     var destination;
     try {
       destination = new URL(href, window.location.href);
@@ -5579,9 +5579,29 @@
   }
 
   function initFastShellNavigation() {
+    // Native document navigation still leaves the outgoing shell visible while the browser waits.
+    // Same-document account and Codes navigation manages its own content readiness.
+    document.addEventListener("click", function (event) {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      var link = event.target?.closest(".rblx-header-nav a[href], .rblx-shell-nav-link[href], a[data-shell-account-page][href]");
+      if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+      var destination = new URL(link.href);
+      if (destination.origin !== location.origin || destination.pathname === location.pathname) return;
+      queueMicrotask(function () {
+        if (event.defaultPrevented) return;
+        var finish, timer = window.setTimeout(function () {
+          finish = window.RBLXToolsPageReady?.hold({ immediate:true });
+        }, 150);
+        window.addEventListener("pagehide", function () {
+          clearTimeout(timer);
+          finish?.();
+        }, { once:true });
+      });
+    });
+
     function getInternalLink(event) {
       var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
-      if (!link || link.target || link.hasAttribute("download")) return null;
+      if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return null;
       return link;
     }
 
@@ -5601,20 +5621,6 @@
       var link = getInternalLink(event);
       if (link) prefetchShellPage(link.href);
     });
-    // Navigation is one of the site's primary workflows. Warm the pages exposed
-    // by the persistent header and sidebar after first paint, then the normal
-    // browser navigation can use its document cache immediately.
-    var warmVisibleNavigation = function () {
-      var seen = {};
-      Array.prototype.slice.call(document.querySelectorAll(".rblx-shell-nav-link[href], .rblx-header-nav a[href]")).forEach(function (link) {
-        var href = String(link.href || "");
-        if (!href || seen[href]) return;
-        seen[href] = true;
-        prefetchShellPage(href);
-      });
-    };
-    if (window.requestIdleCallback) window.requestIdleCallback(warmVisibleNavigation, { timeout: 1200 });
-    else window.setTimeout(warmVisibleNavigation, 450);
   }
 
   // Remote Roblox thumbnails are often the slowest part of an otherwise ready

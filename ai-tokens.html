@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/page-ready-v1.js"></script>
+  <script async src="/page-ready-v2.js"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Tokens - RBLXTools</title>
@@ -36,7 +36,7 @@
       async function confirmCheckout(sessionId){setNotice('Payment received. Finalizing your token balance...','success');try{var response=await fetch('/store/confirm-ai-token-checkout',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({sessionId:sessionId})});var payload=await response.json().catch(function(){return null});if(!response.ok||!payload)throw new Error(payload&&payload.error||'Could not confirm the payment.');if(payload.pending){setNotice('Payment is still being confirmed by Stripe. Your tokens will appear shortly.','success');return}if(Number.isFinite(Number(payload.tokenBalance)))window.dispatchEvent(new CustomEvent('rblxtools-ai-token-balance',{detail:{aiTokens:Number(payload.tokenBalance)}}));setNotice((payload.creditedTokens||0)+' AI tokens added to your account.','success')}catch(error){setNotice(error.message||'Payment was received, but token confirmation is still processing.','error')}}
       async function init(){token=getToken();try{var headers={Authorization:'Bearer '+token};var results=await Promise.all([fetch('/auth/session',{credentials:'include',headers:headers}).catch(function(){return null}),fetch('/store/ai-token-packages',{credentials:'include',cache:'no-store',headers:headers})]);var authResponse=results[0],packageResponse=results[1];var authPayload=authResponse?.ok?await authResponse.json().catch(function(){return null}):null;user=authPayload&&(authPayload.user||authPayload)||null;store.hidden=false;var packagePayload=await packageResponse.json().catch(function(){return null});if(!packageResponse.ok||!packagePayload||!Array.isArray(packagePayload.packages))throw new Error(packagePayload&&packagePayload.error||'The token catalog could not be loaded. Please refresh and try again.');render(packagePayload.packages);var params=new URLSearchParams(window.location.search);if(user&&params.get('checkout')==='success'){var sessionId=params.get('session_id')||'';if(sessionId)await confirmCheckout(sessionId);else setNotice('Payment received. Your token balance will update as soon as Stripe confirms the purchase.','success');window.history.replaceState({},document.title,window.location.pathname)}if(params.get('checkout')==='cancelled')setNotice('Checkout was cancelled. No tokens were charged.','error')}catch(error){store.hidden=false;setNotice(error.message,'error')}}
       var tokenReady=init();
-      window.RBLXToolsPageReady?.until(tokenReady);
+      window.RBLXToolsPageReady ? window.RBLXToolsPageReady.until(tokenReady) : (window.RBLXToolsPendingPages ||= []).push(tokenReady);
     }());
   </script>
 <style>.purchase-xp s{margin-right:5px;color:#ff747d;text-decoration-color:#ff3f50;text-decoration-thickness:2px}.purchase-xp b{color:#83f4ae}</style>

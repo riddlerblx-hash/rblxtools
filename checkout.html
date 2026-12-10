@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <script src="/page-ready-v1.js"></script>
+  <script async src="/page-ready-v2.js"></script>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Secure checkout | RBLXTools</title><meta name="robots" content="noindex">
   <script src="https://js.stripe.com/v3/"></script>
@@ -223,7 +223,7 @@
     }
     async function start(){if(!config)return fail('Choose a plan or product from the RBLXTools store first.');try{if(item!=='discord-license'){var auth=await fetch('/auth/session',{credentials:'include',headers:{Authorization:'Bearer '+token()}}),authPayload=auth.ok?await auth.json():null,authUser=authPayload&&(authPayload.user||authPayload),plan=String(authUser&&authUser.plan||'').toLowerCase();xpMultiplier=authUser&&authUser.premiumActive?(plan==='pro'?2:1.5):1;}}catch(_){}if(adminPreview){var preview=previewCatalog[item]||previewCatalog.plus;document.body.classList.add('admin-preview');document.getElementById('adminPreviewProduct').value=item;document.getElementById('adminPreviewProduct').addEventListener('change',function(){qs.set('preview_product',this.value);qs.set('item',this.value);location.search=qs.toString()});setSummary(preview.name,preview.detail,preview.cents,item==='tokens'?'./ai-tokens':'./subscriptions');document.getElementById('promoToggle').hidden=true;mount.innerHTML='<div class="loading">Admin checkout preview — payment controls are disabled.</div>';return}try{await resolvePrice()}catch(_){setSummary(config.name,config.detail,NaN,item==='tokens'?'./ai-tokens':item==='discord-license'?'./discord-bot':'./subscriptions')}try{if(!window.Stripe)throw Error('Stripe could not be loaded. Check your connection and try again.');await loadAffiliateNotice();try{await openStripeCheckout(initialPromotion,qs.get('skip_discount')==='1')}catch(error){if(!initialPromotion)throw error;initialPromotion='';qs.delete('promo');history.replaceState(null,'',location.pathname+(qs.toString()?'?'+qs.toString():''));await openStripeCheckout('',qs.get('skip_discount')==='1');promoStatus.textContent='The automatic promotion is no longer available.'}document.getElementById('promoToggle').addEventListener('click',function(){promoForm.hidden=!promoForm.hidden;if(!promoForm.hidden)document.getElementById('promoCode').focus()});document.getElementById('promoApply').addEventListener('click',applyPromotion);document.getElementById('removePromo').addEventListener('click',removePromotion);document.getElementById('removeAffiliate').addEventListener('click',function(){affiliateDialog.hidden=false});document.getElementById('cancelAffiliateRemoval').addEventListener('click',function(){affiliateDialog.hidden=true});document.getElementById('confirmAffiliateRemoval').addEventListener('click',removeAffiliateReferral);document.getElementById('promoCode').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();applyPromotion()}})}catch(error){fail(error&&error.message)}}
     var checkoutReady=start();
-    window.RBLXToolsPageReady?.until(checkoutReady);
+    window.RBLXToolsPageReady ? window.RBLXToolsPageReady.until(checkoutReady) : (window.RBLXToolsPendingPages ||= []).push(checkoutReady);
   }());
   </script>
 </body>

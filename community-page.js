@@ -1258,5 +1258,5 @@
 
   window.addEventListener("rblxtools-community-posts-seen", applyRecentlySeenPostHighlights);
   const communityReady = init();
-  window.RBLXToolsPageReady?.until(communityReady);
+  window.RBLXToolsPageReady ? window.RBLXToolsPageReady.until(communityReady) : (window.RBLXToolsPendingPages ||= []).push(communityReady);
 })();

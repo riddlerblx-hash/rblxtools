@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <script src="/page-ready-v1.js"></script>
+  <script async src="/page-ready-v2.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <base href="/">
@@ -123,6 +123,7 @@
     var guideCache = Object.create(null);
     var guideRequests = Object.create(null);
     var codesNavigation = 0;
+    var releaseCodesLoading = null;
 
     function loadGuide(slug) {
       if (guideCache[slug]) return Promise.resolve(guideCache[slug]);
@@ -145,10 +146,10 @@
       (root._codeDirectoryTimers || []).forEach(function (timer) { window.clearInterval(timer); });
       root._codeDirectoryTimers = [];
       if (root._codeRecommendationsTimer) { window.clearInterval(root._codeRecommendationsTimer); root._codeRecommendationsTimer = 0; }
-      if (slug && !guideCache[slug]) {
-        root.innerHTML = '<section class="codes-loading" role="status"><strong>Loading code post…</strong></section>';
-        window.scrollTo(0, 0);
-      }
+      if (releaseCodesLoading) releaseCodesLoading();
+      var finishLoading = (!slug || !guideCache[slug]) && window.RBLXToolsPageReady
+        ? window.RBLXToolsPageReady.hold() : null;
+      releaseCodesLoading = finishLoading;
       try {
         if (slug) await loadGuide(slug);
         if (navigation !== codesNavigation) return;
@@ -161,6 +162,9 @@
       } catch (error) {
         if (navigation !== codesNavigation) return;
         root.innerHTML = '<section class="codes-loading"><div><strong>' + esc(error.message) + '</strong><p><a href="/codes">All code posts</a></p></div></section>';
+      } finally {
+        if (finishLoading) finishLoading();
+        if (releaseCodesLoading === finishLoading) releaseCodesLoading = null;
       }
     }
 
@@ -935,7 +939,7 @@
 
     async function start() {
       root.style.visibility = "visible";
-      root.innerHTML = '<section class="codes-loading"><div><strong>Loading code posts…</strong><p>Fetching the latest working and expired codes.</p></div></section>';
+      root.replaceChildren();
       var sessionReady = request("/api/codes-session").catch(function () { return session; }).then(function (result) {
         session = result;
         var previewMode = "admin";
@@ -961,10 +965,9 @@
       return renderDirectory(undefined, sessionReady);
     }
     var firstRender = start().catch(function (error) {
-      var loading = root.querySelector(".codes-loading p");
-      if (loading) loading.textContent = error.message || "Code posts could not be loaded.";
+      root.innerHTML = '<section class="codes-loading"><p>' + esc(error.message || "Code posts could not be loaded.") + '</p></section>';
     });
-    window.RBLXToolsPageReady?.until(firstRender);
+    window.RBLXToolsPageReady ? window.RBLXToolsPageReady.until(firstRender) : (window.RBLXToolsPendingPages ||= []).push(firstRender);
   }());
   </script>
   <style>

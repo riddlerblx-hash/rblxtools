@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/page-ready-v1.js"></script>
+  <script async src="/page-ready-v2.js"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Discord Bot Licenses - RBLXTools</title>
@@ -232,7 +232,9 @@
         }
       });
       var profileReady=fetch('/discord-bot/profile',{credentials:'same-origin'}).then(function(response){return response.ok?response.json():null;}).then(function(profile){if(!profile||!profile.ok)return;var avatar=document.getElementById('botProfileAvatar'),invite=document.getElementById('botProfileInvite'),name=document.getElementById('botProfileName');if(profile.avatarUrl)avatar.src=profile.avatarUrl;if(profile.name)name.innerHTML=String(profile.name).replace(/[&<>"']/g,function(character){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character];})+' <span class="bot-app">APP</span>';if(profile.inviteUrl)invite.href=profile.inviteUrl;else invite.hidden=true;}).catch(function(){});
-      window.RBLXToolsPageReady?.until(Promise.all([pricingReady,profileReady]));
+      var botPageReady = Promise.all([pricingReady,profileReady]);
+      if(window.RBLXToolsPageReady)window.RBLXToolsPageReady.until(botPageReady);
+      else (window.RBLXToolsPendingPages ||= []).push(botPageReady);
     }());
   </script>
 </body>
