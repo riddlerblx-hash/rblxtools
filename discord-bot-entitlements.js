@@ -169,7 +169,10 @@ async function grantDiscordBotLicense(session, paidThrough) {
     const expiresAt = paidThrough ? toIsoFromUnix(paidThrough) : new Date(now.getTime() + days * 86400000).toISOString();
     const code = makeLicenseCode(store);
     const stripeReference = paidThrough ? { stripeSubscriptionId: sessionId } : { stripeCheckoutSessionId: sessionId };
-    const license = { code, appUserId: userId, plan, issuedAt: now.toISOString(), expiresAt, ...stripeReference, lastVerifiedAt: null };
+    const license = {
+      code, appUserId: userId, plan, issuedAt: now.toISOString(), expiresAt, ...stripeReference, lastVerifiedAt: null,
+      ...(session.metadata.discordBotOffer ? { discordBotOffer: session.metadata.discordBotOffer } : {}),
+    };
     store.licensesByCode[code] = license; store.processedLicenseCheckoutIds[sessionId] = code;
     return license;
   });

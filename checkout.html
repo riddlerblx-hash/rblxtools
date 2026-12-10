@@ -61,6 +61,7 @@
         setText('summaryPrice',money(payload.amountTotal));
         setText('totalPrice',money(payload.amountTotal));
         setPurchaseXp(payload.amountTotal);
+        if(Number.isFinite(payload.purchaseXp))document.getElementById('purchaseXp').textContent='Earn '+payload.purchaseXp.toLocaleString()+' XP with this purchase';
       }
       document.getElementById('discountRow').classList.toggle('visible',discount>0);
       setText('discountPrice','−'+money(discount));

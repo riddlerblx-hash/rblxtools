@@ -53,7 +53,11 @@
     .summary #summaryUses { font-size:clamp(29px,3.5vw,43px); }
     .price { margin:27px 0 4px; font-size:clamp(42px,5.7vw,62px); font-weight:900; letter-spacing:-.075em; line-height:.9; }
     .price small { color:#b7c6dd; font-size:clamp(13px,1.5vw,18px); letter-spacing:0; white-space:nowrap; }
-    .price small:empty { display:none; }
+    .price small:empty, .license-offer-label[hidden], .license-offer-details[hidden], .license-xp[hidden] { display:none; }
+    .license-offer-label { align-self:flex-start; margin-top:10px; padding:4px 8px; border-radius:999px; background:#153d34; color:#98f4d0; font-size:11px; font-weight:800; }
+    .license-offer-details { margin:6px 0; color:#c2cee3; font-size:13px; }
+    .license-offer-details s { color:#a4b4d0; }
+    .license-xp { margin:9px 0 20px; color:#92dbff; font-size:13px; font-weight:800; }
     .license-price-unavailable { color:#b7c6dd; font-size:16px; letter-spacing:0; }
     .license-billing { margin:16px 0 0; color:#b7c6dd; font-size:14px; }
     .how .license-billing button, .step a { color:var(--blue); text-decoration:underline; text-underline-offset:3px; }
@@ -105,9 +109,9 @@
       </div>
     </section>
     <section class="store-grid" aria-label="Discord bot subscriptions">
-      <aside class="summary"><h2>Weekly</h2><p class="price"><span id="license-price-week"></span><small id="license-period-week"></small></p><a class="checkout" id="license-buy-week" hidden href="./checkout?item=discord-license&amp;billing=week">Try Now</a></aside>
-      <aside class="summary"><h2>Monthly</h2><p class="price"><span id="license-price-month"></span><small id="license-period-month"></small></p><a class="checkout" id="license-buy-month" hidden href="./checkout?item=discord-license&amp;billing=month">Try Now</a></aside>
-      <aside class="summary"><h2>Annual</h2><p class="price"><span id="license-price-year"></span><small id="license-period-year"></small></p><a class="checkout" id="license-buy-year" hidden href="./checkout?item=discord-license&amp;billing=year">Try Now</a></aside>
+      <aside class="summary"><h2>Weekly</h2><p class="price"><span id="license-price-week"></span><small id="license-period-week"></small></p><p class="license-offer-details" id="license-offer-week" hidden><s></s> <span></span></p><p class="license-xp" id="license-xp-week" hidden></p><a class="checkout" id="license-buy-week" hidden href="./checkout?item=discord-license&amp;billing=week">Try Now</a></aside>
+      <aside class="summary"><h2>Monthly</h2><p class="price"><span id="license-price-month"></span><small id="license-period-month"></small></p><p class="license-offer-details" id="license-offer-month" hidden><s></s> <span></span></p><p class="license-xp" id="license-xp-month" hidden></p><a class="checkout" id="license-buy-month" hidden href="./checkout?item=discord-license&amp;billing=month">Try Now</a></aside>
+      <aside class="summary"><h2>Annual</h2><span class="license-offer-label" id="license-value-year" hidden>Great value</span><p class="price"><span id="license-price-year"></span><small id="license-period-year"></small></p><p class="license-offer-details" id="license-offer-year" hidden><s></s> <span></span></p><p class="license-xp" id="license-xp-year" hidden></p><a class="checkout" id="license-buy-year" hidden href="./checkout?item=discord-license&amp;billing=year">Try Now</a></aside>
     </section>
     <p id="license-pricing-status" role="status">Loading subscription prices…</p>
     <section class="how">
@@ -125,7 +129,12 @@
 <script src="./global-shell.js?v=20261108-catalog-links-1"></script>
   <script>
     (function(){
-      fetch('/store/discord-bot-license-pricing').then(function(response) {
+      var pricingHeaders = {};
+      try {
+        var pricingToken = localStorage.getItem('rblxtools_auth_token');
+        if (pricingToken) pricingHeaders.Authorization = 'Bearer ' + pricingToken;
+      } catch (_) {}
+      fetch('/store/discord-bot-license-pricing', { credentials:'same-origin', headers:pricingHeaders, cache:'no-store' }).then(function(response) {
         if (!response.ok) throw Error('Pricing is unavailable.');
         return response.json();
       }).then(function(prices) {
@@ -133,9 +142,20 @@
         ['week', 'month', 'year'].forEach(function(term) {
           var price = prices[term];
           var amount = document.getElementById('license-price-' + term);
-          amount.textContent = price ? money.format(price.unitAmount / 100) : 'Currently unavailable';
+          var hasOffer = Boolean(price && Number.isInteger(price.firstPayment) && price.firstPayment < price.unitAmount);
+          amount.textContent = price ? money.format((hasOffer ? price.firstPayment : price.unitAmount) / 100) : 'Currently unavailable';
+          var offer = document.getElementById('license-offer-' + term);
+          offer.hidden = !hasOffer;
+          if (hasOffer) {
+            offer.querySelector('s').textContent = money.format(price.unitAmount / 100);
+            offer.querySelector('span').textContent = 'First payment only · then ' + money.format(price.unitAmount / 100) + ' ' + price.period;
+          }
+          if (term === 'year') document.getElementById('license-value-year').hidden = !hasOffer;
+          var xp = document.getElementById('license-xp-' + term);
+          xp.hidden = !price || !Number.isFinite(price.purchaseXp);
+          if (!xp.hidden) xp.textContent = '+' + price.purchaseXp.toLocaleString() + ' XP with your first payment';
           amount.classList.toggle('license-price-unavailable', !price);
-          document.getElementById('license-period-' + term).textContent = price ? ' / ' + price.period.replace(/^every (?:1 )?/, '') : '';
+          document.getElementById('license-period-' + term).textContent = price ? (hasOffer ? ' first payment' : ' / ' + price.period.replace(/^every (?:1 )?/, '')) : '';
           document.getElementById('license-buy-' + term).hidden = !price;
         });
         document.getElementById('license-pricing-status').hidden = true;
