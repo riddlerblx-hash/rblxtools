@@ -1900,6 +1900,13 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
     switch (event.type) {
       case "checkout.session.completed": {
         const session = event.data.object;
+        if (session.metadata?.purchaseType === "daily_streak_restore" && session.payment_status === "paid") {
+          try { applyPaidStreakRestore(session); }
+          catch (error) {
+            if (error.statusCode !== 409) throw error;
+            console.warn("Paid streak restore no longer matches its streak:", session.id);
+          }
+        }
 
         if (
           isCompletedOneTimeCheckout(session) &&
@@ -1943,6 +1950,13 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
 
       case "checkout.session.async_payment_succeeded": {
         const session = event.data.object;
+        if (session.metadata?.purchaseType === "daily_streak_restore" && session.payment_status === "paid") {
+          try { applyPaidStreakRestore(session); }
+          catch (error) {
+            if (error.statusCode !== 409) throw error;
+            console.warn("Paid streak restore no longer matches its streak:", session.id);
+          }
+        }
         if (session.metadata?.productType === "discord_bot_license") {
           await fulfillDiscordBotLicenseCheckout(session);
           await recordStripeCheckoutPurchase(session);
@@ -15189,6 +15203,16 @@ function getPaidXpMultiplier(membership) {
 }
 function getPaidDailyRewardMultiplier(membership) { return getPaidXpMultiplier(membership); }
 
+app.post("/api/daily-streak/reminder", async (req, res) => {
+  try {
+    const user = await requireAuthenticatedUser(req);
+    if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "Choose whether to show streak loss reminders." });
+    return res.json({ ok: true, enabled: rewardsEngine.setStreakLossReminder(user.id, req.body.enabled) });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.message || "Could not save the reminder setting." });
+  }
+});
+
 app.get("/api/daily-streak", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req);
@@ -15246,25 +15270,39 @@ app.post("/api/daily-streak/restart", async (req, res) => {
 // promotion-code input or discount option on this session.
 app.post("/store/create-streak-restore-checkout", async (req, res) => {
   try {
-    assertStripeCheckoutConfigured();
     const user = await requireAuthenticatedUser(req);
     const current = rewardsEngine.getDailyStreak(user.id, 1);
     if (!current.streakLost || !current.lostStreak) return res.status(409).json({ error: "There is no lost streak to restore." });
+    const loss = { lostAt: current.streakLostAt, lostStreak: current.lostStreak };
+    if (current.freeRestoreAvailable) {
+      rewardsEngine.restoreDailyStreak(user.id, "free-streak-restore", { ...loss, free: true });
+      const streak = rewardsEngine.getDailyStreak(user.id, getPaidDailyRewardMultiplier(getEffectiveMembership(user)));
+      return res.json({ ok: true, restored: true, streak });
+    }
+    assertStripeCheckoutConfigured();
     const customerParams = await getStripeCheckoutCustomerParams(user);
     const checkoutSession = await stripeClient.checkout.sessions.create({
       mode: "payment",
       ...customerParams,
-      line_items: [{ price_data: { currency: "usd", product_data: { name: "RBLXTools streak restore" }, unit_amount: 99 }, quantity: 1 }],
+      line_items: [{ price_data: { currency: "usd", product_data: { name: "RBLXTools streak restore" }, unit_amount: current.restorePriceCents }, quantity: 1 }],
       success_url: `${getSanitizedAppBaseUrl()}/rewards?streak_restore=1&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${getSanitizedAppBaseUrl()}/rewards?streak_restore=cancelled`,
       client_reference_id: user.id,
-      metadata: { appUserId: user.id, purchaseType: "daily_streak_restore", lostStreak: String(current.lostStreak) },
+      metadata: { appUserId: user.id, purchaseType: "daily_streak_restore", lostStreak: String(current.lostStreak), streakLostAt: current.streakLostAt },
     });
     return res.json({ ok: true, url: checkoutSession.url });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not open streak restore checkout." });
   }
 });
+
+function applyPaidStreakRestore(session) {
+  const userId = session.metadata?.appUserId || session.client_reference_id;
+  if (!userId || !session.id) throw new Error("Streak restore checkout is missing its account.");
+  return rewardsEngine.restoreDailyStreak(userId, session.id, {
+    lostAt: session.metadata?.streakLostAt, lostStreak: session.metadata?.lostStreak,
+  });
+}
 
 app.post("/store/confirm-streak-restore-checkout", async (req, res) => {
   try {
@@ -15275,7 +15313,8 @@ app.post("/store/confirm-streak-restore-checkout", async (req, res) => {
     const session = await stripeClient.checkout.sessions.retrieve(sessionId);
     if (String(session?.metadata?.purchaseType || "") !== "daily_streak_restore" || String(session?.metadata?.appUserId || session?.client_reference_id || "") !== user.id) return res.status(403).json({ error: "That streak restore does not belong to this account." });
     if (String(session?.payment_status || "") !== "paid") return res.status(409).json({ error: "Stripe has not confirmed this payment yet." });
-    const streak = rewardsEngine.restoreDailyStreak(user.id, sessionId);
+    applyPaidStreakRestore(session);
+    const streak = rewardsEngine.getDailyStreak(user.id, getPaidDailyRewardMultiplier(getEffectiveMembership(user)));
     return res.json({ ok: true, streak });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not restore the streak." });

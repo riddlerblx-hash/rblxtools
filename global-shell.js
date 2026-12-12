@@ -3056,7 +3056,7 @@
         '<div class="rblx-daily-streak-track" id="rblxDailyStreakTrack"></div>' +
         '<div class="rblx-daily-streak-footer"><button type="button" id="rblxDailyStreakClaim" disabled>Claim today’s reward</button><p id="rblxDailyStreakStatus"></p></div>' +
         '</div>' +
-        '<div class="rblx-daily-streak-loss-panel" id="rblxDailyStreakLoss" hidden><h2><span>Streak</span> Lost <i aria-hidden="true">☹</i></h2><p>Your streak ended at</p><strong id="rblxDailyStreakLostCount">0</strong><em>days</em><button type="button" id="rblxDailyStreakRestore">Restore streak · $0.99</button><button type="button" id="rblxDailyStreakRestart">Restart streak</button><small id="rblxDailyStreakLossStatus" aria-live="polite"></small></div>' +
+        '<div class="rblx-daily-streak-loss-panel" id="rblxDailyStreakLoss" hidden><h2><span>Streak</span> Lost <i aria-hidden="true">☹</i></h2><p>Your streak ended at</p><strong id="rblxDailyStreakLostCount">0</strong><em>days</em><button type="button" id="rblxDailyStreakRestore">Restore streak</button><span class="rblx-streak-free-restore" id="rblxFreeStreakRestore" hidden>You have 1 free restore.</span><button type="button" id="rblxDailyStreakRestart">Restart streak</button><button type="button" id="rblxHideStreakLossReminder">Turn off streak loss reminders</button><small id="rblxDailyStreakLossStatus" aria-live="polite"></small></div>' +
       '</section></div>' +
       '<div class="rblx-daily-claim-overlay" id="rblxDailyClaimOverlay" hidden><section class="rblx-daily-claim-modal" role="dialog" aria-modal="true" aria-labelledby="rblxDailyClaimTitle"><button type="button" class="rblx-daily-claim-close" aria-label="Close reward" data-shell-daily-claim-close>×</button><small>Daily streak reward</small><h2 id="rblxDailyClaimTitle">XP earned</h2><strong id="rblxDailyClaimAmount">0 XP</strong><p id="rblxDailyClaimCopy">Keep your streak going for more rewards.</p><button type="button" data-shell-daily-claim-close>Nice!</button></section></div>';
   }
@@ -3079,6 +3079,13 @@
     if (lossPanel) lossPanel.hidden = !lost;
     if (lost) {
       if (lostCount) lostCount.textContent = String(Math.max(0, Number(streak.lostStreak) || 0));
+      var restore = document.getElementById("rblxDailyStreakRestore");
+      var freeNotice = document.getElementById("rblxFreeStreakRestore");
+      var hideReminder = document.getElementById("rblxHideStreakLossReminder");
+      restore.textContent = streak.freeRestoreAvailable ? "Restore streak for free" : "Restore streak · $" + (Number(streak.restorePriceCents || 49) / 100).toFixed(2);
+      restore.dataset.freeRestore = String(Boolean(streak.freeRestoreAvailable));
+      freeNotice.hidden = !streak.freeRestoreAvailable;
+      hideReminder.hidden = streak.showStreakLossReminder === false || overlay.dataset.preview === "true";
       if (lossStatus) lossStatus.textContent = "";
       return;
     }
@@ -3191,7 +3198,7 @@
   }
 
   function shouldAutoOpenDailyStreak(streak) {
-    if (!streak || !streak.available || streak.claimedToday) return false;
+    if (!streak || !streak.available || streak.claimedToday || (streak.streakLost && streak.showStreakLossReminder === false)) return false;
     try { return localStorage.getItem(getDailyStreakAutoOpenKey()) !== "1"; }
     catch (_error) { return true; }
   }
@@ -3303,13 +3310,19 @@
     var restore = document.getElementById("rblxDailyStreakRestore") || document.getElementById("rblxDailyStreakClaim"), status = document.getElementById("rblxDailyStreakLossStatus") || document.getElementById("rblxDailyStreakStatus"), overlay = document.getElementById("rblxDailyStreakOverlay");
     if (!restore || (overlay && overlay.dataset.preview === "true")) return;
     restore.disabled = true;
-    if (status) status.textContent = "Opening secure checkout…";
+    if (status) status.textContent = restore.dataset.freeRestore === "true" ? "Restoring your streak…" : "Opening secure checkout…";
     try {
       var payload = await authApiRequest("/store/create-streak-restore-checkout", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + getToken() }, body: "{}" });
+      if (payload?.restored && payload.streak) {
+        writeDailyStreakCache(payload.streak);
+        renderDailyStreak(payload.streak);
+        return;
+      }
       if (!payload || !payload.url) throw new Error("Stripe checkout could not be opened.");
       window.location.assign(payload.url);
     } catch (error) {
       if (status) status.textContent = error.message || "Could not open streak restore checkout.";
+    } finally {
       restore.disabled = false;
     }
   }
@@ -3345,12 +3358,57 @@
     } catch (_error) {}
   }
 
+  async function saveStreakLossReminder(enabled) {
+    var payload = await authApiRequest("/api/daily-streak/reminder", {
+      method:"POST", headers:{ "Content-Type":"application/json", Authorization:"Bearer " + getToken() },
+      body:JSON.stringify({ enabled:enabled }),
+    });
+    var cached = readDailyStreakCache();
+    if (cached) writeDailyStreakCache(Object.assign({}, cached, { showStreakLossReminder:payload.enabled }));
+    return payload.enabled;
+  }
+
+  function initStreakReminderSetting() {
+    var setting = document.getElementById("streakLossReminders");
+    if (!setting) return;
+    var status = document.getElementById("streakLossReminderStatus");
+    var version = 0;
+    async function load() {
+      var request = ++version;
+      setting.disabled = true;
+      if (!shellState.currentUser?.loggedIn) { status.textContent = "Sign in to change this setting."; return; }
+      try {
+        var payload = await authApiRequest("/api/daily-streak", { cache:"no-store", headers:{ Authorization:"Bearer " + getToken() } });
+        if (request !== version) return;
+        setting.checked = payload.streak?.showStreakLossReminder !== false;
+        setting.disabled = false;
+        status.textContent = "";
+      } catch (error) { if (request === version) status.textContent = error.message; }
+    }
+    setting.addEventListener("change", async function () {
+      setting.disabled = true;
+      try { setting.checked = await saveStreakLossReminder(setting.checked); status.textContent = "Saved."; }
+      catch (error) { setting.checked = !setting.checked; status.textContent = error.message; }
+      finally { setting.disabled = false; }
+    });
+    document.addEventListener("rblxtools-session-ready", load);
+    load();
+  }
+
   function initDailyStreak() {
+    initStreakReminderSetting();
     document.addEventListener("click", function (event) {
       if (event.target.closest("[data-shell-daily-streak]")) openDailyStreak();
       if (event.target.closest("#rblxDailyStreakClaim")) { var claim=event.target.closest("#rblxDailyStreakClaim"); if (claim && claim.dataset.restoreStreak === "true") beginStreakRestoreCheckout(); else claimDailyStreak(); }
       if (event.target.closest("#rblxDailyStreakRestore")) beginStreakRestoreCheckout();
       if (event.target.closest("#rblxDailyStreakRestart")) restartDailyStreak();
+      var hideReminder = event.target.closest("#rblxHideStreakLossReminder");
+      if (hideReminder) {
+        hideReminder.disabled = true;
+        saveStreakLossReminder(false).then(closeDailyStreak).catch(function (error) {
+          document.getElementById("rblxDailyStreakLossStatus").textContent = error.message;
+        }).finally(function () { hideReminder.disabled = false; });
+      }
       if (event.target.closest("[data-shell-daily-streak-close]") || event.target.id === "rblxDailyStreakOverlay") closeDailyStreak();
       if (event.target.closest("[data-shell-daily-claim-close]") || event.target.id === "rblxDailyClaimOverlay") { var rewardOverlay = document.getElementById("rblxDailyClaimOverlay"); if (rewardOverlay) rewardOverlay.hidden = true; document.body.classList.remove("rblx-shell-modal-open"); }
     });

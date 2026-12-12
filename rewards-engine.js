@@ -290,7 +290,9 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
       const rawBonus = DAILY_STREAK_BONUS_BY_DAY[calendarDay] || null;
       return { day: calendarDay, claimed: index < pageClaimedCount, xp: Math.round(baseXp * reward.multiplier), baseXp, bonus: rawBonus ? { ...rawBonus, amount: (rawBonus.type === "p" || rawBonus.type === "t") ? Math.round(rawBonus.amount * reward.multiplier) : rawBonus.amount } : null };
     });
-    return { ...reward, window, pageStartDay, pageEndDay: pageStartDay + 13, activeDay, claimedDays: window.filter((item) => item.claimed).map((item) => item.day), currentStreak: member.currentStreak || 0, longestStreak: member.longestStreak || 0, streakLost: Boolean(member.lostStreak && member.streakLostAt), lostStreak: Math.max(0, Number(member.lostStreak) || 0), available: !claimedToday, claimedToday };
+    const lostDays = Math.max(0, Number(member.lostStreak) || 0);
+    const restorePriceCents = lostDays < 30 ? 49 : lostDays < 180 ? 99 : 199;
+    return { ...reward, restorePriceCents, window, pageStartDay, pageEndDay: pageStartDay + 13, activeDay, claimedDays: window.filter((item) => item.claimed).map((item) => item.day), currentStreak: member.currentStreak || 0, longestStreak: member.longestStreak || 0, streakLost: Boolean(member.lostStreak && member.streakLostAt), lostStreak: Math.max(0, Number(member.lostStreak) || 0), streakLostAt: member.streakLostAt || null, freeRestoreAvailable: !member.freeStreakRestoreUsed, showStreakLossReminder: member.showStreakLossReminder !== false, available: !claimedToday, claimedToday };
   }
 
   function claimDailyStreak(userId, membershipMultiplier = 1) {
@@ -316,12 +318,18 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     return { ...reward, overview: buildOverviewFromState(state, userId) };
   }
 
-  function restoreDailyStreak(userId, sourceId = "") {
+  function restoreDailyStreak(userId, sourceId, { free = false, lostAt, lostStreak } = {}) {
     const state = getState();
     const member = memberFor(state, userId);
+    const restores = member.streakRestoreSources || [];
+    if (restores.includes(String(sourceId)) || member.lastStreakRestoreSourceId === String(sourceId)) return getDailyStreak(userId);
     const previous = Math.max(0, Number(member.lostStreak) || 0);
-    if (!previous) { const error = new Error("There is no lost streak to restore."); error.statusCode = 409; throw error; }
-    if (sourceId && member.lastStreakRestoreSourceId === String(sourceId)) return getDailyStreak(userId);
+    if (!previous || (lostAt && member.streakLostAt !== lostAt) || (lostStreak && previous !== Number(lostStreak))) {
+      throw Object.assign(new Error("This restore no longer matches your lost streak."), { statusCode: 409 });
+    }
+    if (free && member.freeStreakRestoreUsed) throw Object.assign(new Error("Your free restore has already been used."), { statusCode: 409 });
+    if (free) member.freeStreakRestoreUsed = true;
+    member.streakRestoreSources = [...restores, String(sourceId)];
     member.currentStreak = previous;
     member.lastDailyRewardDate = utcDay(new Date(now().getTime() - 86400000));
     member.lastQualifyingActivityDate = member.lastDailyRewardDate;
@@ -332,6 +340,13 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     member.updatedAt = iso();
     saveState(state);
     return getDailyStreak(userId);
+  }
+
+  function setStreakLossReminder(userId, enabled) {
+    const state = getState();
+    memberFor(state, userId).showStreakLossReminder = enabled;
+    saveState(state);
+    return enabled;
   }
 
   function restartDailyStreak(userId) {
@@ -439,8 +454,8 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     }).filter((member) => member.lifetimeXp > 0 || member.currentStreak > 0 || member.longestStreak > 0 || member.toolUses > 0 || member.moneySpentCents > 0).sort((a, b) => b.lifetimeXp - a.lifetimeXp).slice(0, Math.max(1, Number(limit) || 50));
   };
 
-  const resetMember = (userId) => { const state = getState(); const id = String(userId || ""); delete state.members[id]; state.xpLedger = state.xpLedger.filter((entry) => String(entry.userId || "") !== id); state.cashbackLedger = state.cashbackLedger.filter((entry) => String(entry.userId || "") !== id); saveState(state); return getMemberSummary(id); };
-  return { defaultConfig: clone(DEFAULT_CONFIG), getOverview: (userId, questPlan = "free") => { const state = getState(); completeQuests(state, userId, questPlan); const result = buildOverviewFromState(state, userId, questPlan); saveState(state); return result; }, getMemberSummary, getTopMemberSummaries, getDailyStreak, claimDailyStreak, restoreDailyStreak, restartDailyStreak, recordActivity, trackActivity, recordPurchase, markPurchaseReversed, releaseMatureCashback, resetMember, getConfig: () => getState().config, setConfig: (config) => { const state = getState(); state.config = config; saveState(state); return state.config; } };
+  const resetMember = (userId) => { const state = getState(); const id = String(userId || ""); const previous = state.members[id]; delete state.members[id]; if (previous) Object.assign(memberFor(state, id), { freeStreakRestoreUsed: previous.freeStreakRestoreUsed, showStreakLossReminder: previous.showStreakLossReminder, streakRestoreSources: previous.streakRestoreSources, lastStreakRestoreSourceId: previous.lastStreakRestoreSourceId }); state.xpLedger = state.xpLedger.filter((entry) => String(entry.userId || "") !== id); state.cashbackLedger = state.cashbackLedger.filter((entry) => String(entry.userId || "") !== id); saveState(state); return getMemberSummary(id); };
+  return { defaultConfig: clone(DEFAULT_CONFIG), getOverview: (userId, questPlan = "free") => { const state = getState(); completeQuests(state, userId, questPlan); const result = buildOverviewFromState(state, userId, questPlan); saveState(state); return result; }, getMemberSummary, getTopMemberSummaries, getDailyStreak, claimDailyStreak, restoreDailyStreak, setStreakLossReminder, restartDailyStreak, recordActivity, trackActivity, recordPurchase, markPurchaseReversed, releaseMatureCashback, resetMember, getConfig: () => getState().config, setConfig: (config) => { const state = getState(); state.config = config; saveState(state); return state.config; } };
 }
 
 module.exports = { createRewardsEngine };
