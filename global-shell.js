@@ -1931,6 +1931,124 @@
       }).catch(function () {});
   }
 
+  var liveAuthorProfiles = new Map();
+  var liveAuthorTimer = 0;
+  var loadingLiveAuthors = false;
+
+  function scheduleLiveAuthors() {
+    if (!liveAuthorTimer) liveAuthorTimer = window.setTimeout(refreshLiveAuthors, 80);
+  }
+
+  function updateLiveAvatar(node, profile) {
+    var url = /^(?:https?:\/\/|\/(?!\/))/i.test(profile.avatarUrl) ? profile.avatarUrl : "";
+    var initials = getInitials(profile.name);
+    var key = url + "|" + initials;
+    if (node.dataset.liveAvatarKey === key) return;
+    node.dataset.liveAvatarKey = key;
+    var fallback = document.createElement("span");
+    fallback.textContent = initials;
+    node.replaceChildren(fallback);
+    if (!url) return;
+    var image = document.createElement("img");
+    image.alt = "";
+    image.style.display = "none";
+    image.addEventListener("load", function () { fallback.style.display = "none"; image.style.removeProperty("display"); }, { once:true });
+    image.addEventListener("error", function () { image.remove(); }, { once:true });
+    image.src = url;
+    node.appendChild(image);
+  }
+
+  function updateLiveComment(node, profile) {
+    var avatar = node.dataset.liveAuthorPart === "avatar" ? node : node.querySelector(".member-comment-avatar,.ai-community-comment-avatar,.ai-asset-comment-avatar");
+    if (avatar) updateLiveAvatar(avatar, profile);
+    var name = node.querySelector(".comment-author-name,[data-live-author-name],.ai-community-comment-user,.ai-assets-comment-head > strong");
+    if (name) {
+      if (name.textContent !== profile.name) name.textContent = profile.name;
+      var badge = name.parentElement.querySelector(".comment-member-tag,.member-comment-tag,.rblx-shell-chat-plus-mark");
+      var isPro = profile.plan === "pro";
+      var paid = isPro || profile.plan === "plus";
+      if (paid) {
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = node.matches(".comment") ? "comment-member-tag" : node.matches(".member-profile-comment") ? "member-comment-tag" : "rblx-shell-chat-plus-mark";
+          name.before(badge);
+        }
+        badge.classList.toggle("is-pro", isPro);
+        badge.title = isPro ? "Pro member" : "Plus member";
+        var mark = isPro ? String.fromCodePoint(0x1f6e0) : "+";
+        if (badge.textContent !== mark) badge.textContent = mark;
+      } else if (badge) badge.remove();
+      if (name.matches(".ai-community-comment-user")) {
+        name.classList.toggle("rblx-shell-chat-name-text", paid);
+        name.classList.toggle("is-pro", isPro);
+        name.classList.toggle("is-plus", profile.plan === "plus");
+      }
+    }
+    var links = node.matches("[data-member-profile-id]") ? [node] : node.querySelectorAll("[data-member-profile-id]");
+    Array.from(links).forEach(function (link) {
+      if (link.dataset.memberProfileId !== node.dataset.liveAuthor) return;
+      link.dataset.memberProfileName = profile.name;
+      link.dataset.memberProfileAvatar = profile.avatarUrl;
+      link.dataset.memberProfilePlan = profile.plan;
+      if (link.hasAttribute("aria-label")) link.setAttribute("aria-label", "Open profile for " + profile.name);
+    });
+  }
+
+  async function refreshLiveAuthors() {
+    liveAuthorTimer = 0;
+    if (document.hidden || loadingLiveAuthors) return;
+    var nodes = Array.from(document.querySelectorAll("[data-live-author]"));
+    var ids = [...new Set(nodes.map(function (node) { return node.dataset.liveAuthor; }))].filter(function (id) { return /^[a-f0-9-]{36}$/i.test(id); });
+    var now = Date.now();
+    var stale = ids.filter(function (id) { return (liveAuthorProfiles.get(id)?.expiresAt || 0) <= now; });
+    var changed = new Set();
+    loadingLiveAuthors = true;
+    try {
+      for (var offset = 0; offset < stale.length; offset += 50) {
+        var batch = stale.slice(offset, offset + 50);
+        var response = await fetch("/api/public-author-profiles?ids=" + encodeURIComponent(batch.join(",")), { cache:"no-store" });
+        if (!response.ok) break;
+        var payload = await response.json();
+        batch.forEach(function (id) {
+          var profile = payload.profiles?.[id] || null;
+          if (profile && JSON.stringify(liveAuthorProfiles.get(id)?.profile) !== JSON.stringify(profile)) changed.add(id);
+          liveAuthorProfiles.set(id, { profile:profile, expiresAt:Date.now() + 24000 });
+        });
+      }
+    } catch (_error) { /* Retry on the next refresh. */ }
+    finally { loadingLiveAuthors = false; }
+    var chatChanged = false;
+    document.querySelectorAll("[data-live-author]").forEach(function (node) {
+      var id = node.dataset.liveAuthor;
+      if (node.dataset.liveAuthorPart === "chat") {
+        if (changed.has(id)) chatChanged = true;
+      } else {
+        var profile = liveAuthorProfiles.get(id)?.profile;
+        if (profile) updateLiveComment(node, profile);
+      }
+    });
+    if (chatChanged) renderChatMessages(shellState.chatList, shellState.chatMessages);
+  }
+
+  function invalidateLiveAuthor(id) {
+    var cached = liveAuthorProfiles.get(String(id));
+    if (cached) cached.expiresAt = 0;
+    scheduleLiveAuthors();
+  }
+
+  function initLiveAuthors() {
+    var selector = "[data-live-author]";
+    new MutationObserver(function (records) {
+      if (records.some(function (record) {
+        return Array.from(record.addedNodes).some(function (node) { return node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector)); });
+      })) scheduleLiveAuthors();
+    }).observe(document.body, { childList:true, subtree:true });
+    document.addEventListener("visibilitychange", scheduleLiveAuthors);
+    window.addEventListener("rblxtools-profile-updated", function () { invalidateLiveAuthor(shellState.currentUser?.userId); });
+    window.setInterval(scheduleLiveAuthors, 25000);
+    scheduleLiveAuthors();
+  }
+
   function getMessageProfile(message) {
     var currentUser = shellState.currentUser || {};
     var currentProfile = shellState.currentProfile || readSavedProfile(currentUser.userId);
@@ -1976,6 +2094,15 @@
 
     if (!profile.bio && currentProfile && currentProfile.bio && profile.userId && currentUser.userId && profile.userId === String(currentUser.userId)) {
       profile.bio = currentProfile.bio;
+    }
+
+    var liveProfile = liveAuthorProfiles.get(profile.userId)?.profile;
+    if (liveProfile && !profile.system) {
+      profile.displayName = liveProfile.name;
+      profile.avatarUrl = liveProfile.avatarUrl;
+      profile.plan = liveProfile.plan;
+      if (profile.badge.toLowerCase() === "plus") profile.badge = liveProfile.plan;
+      profile.avatarText = getInitials(liveProfile.name);
     }
 
     if (!profile.avatarText) {
@@ -2712,7 +2839,7 @@
         : "";
 
         return (
-        '<article class="rblx-shell-chat-message' + (isSystem ? ' is-system' : '') + '" data-chat-index="' + index + '">' +
+        '<article class="rblx-shell-chat-message' + (isSystem ? ' is-system' : '') + '" data-live-author="' + escapeHtml(isSystem ? '' : profile.userId) + '" data-live-author-part="chat" data-chat-index="' + index + '">' +
           (isTimedOut
             ? '<span class="rblx-shell-chat-timeout-flag" aria-hidden="true"><span class="rblx-shell-chat-timeout-icon">!</span><span class="rblx-shell-chat-timeout-tip">Timed out: ' + escapeHtml(profile.moderationTimeoutReason || "No reason given") + ' | ' + escapeHtml(formatRemainingDuration(new Date(profile.moderationTimeoutUntil).getTime() - Date.now())) + " left</span></span>"
             : "") +
@@ -4503,6 +4630,7 @@
         syncChatFromServer();
       });
 
+      shellState.socket.on("public-author-updated", invalidateLiveAuthor);
       shellState.socket.on("chat-history", function (history) {
           console.log("[RBLX chat] history", Array.isArray(history) ? history.length : history);
         var messages = Array.isArray(history) ? history.filter(function (message) {
@@ -7326,9 +7454,56 @@
     forcedToolActionStyle.textContent = '@keyframes rblxFetchActionPulse{0%,100%{transform:translateY(0) scale(1);box-shadow:0 10px 24px rgba(20,206,101,.34),0 0 0 0 rgba(61,234,125,.26)}50%{transform:translateY(-2px) scale(1.018);box-shadow:0 16px 34px rgba(20,206,101,.52),0 0 0 6px rgba(61,234,125,0)}}.rblx-forced-fetch-action{border-color:rgba(152,255,185,.95)!important;background:linear-gradient(135deg,#3ae486,#11904a)!important;color:#f5fff8!important;animation:rblxFetchActionPulse 2.15s ease-in-out infinite!important}.rblx-shell-renewal-notice [data-shell-renew-membership]{border:1px solid rgba(166,255,193,.9)!important;border-style:solid!important;outline:0!important;background:linear-gradient(135deg,#32db7b,#159c50)!important;color:#f4fff7!important;box-shadow:0 8px 20px rgba(21,210,105,.38)!important}.rblx-shell-renewal-notice [data-shell-renewal-decline]{border:1px solid rgba(255,119,128,.72)!important;border-style:solid!important;outline:0!important;background:linear-gradient(135deg,#d93c4b,#941f31)!important;color:#fff4f5!important;box-shadow:0 8px 18px rgba(198,39,57,.22)!important}.rblx-shell-renewal-notice [data-shell-renewal-dismiss]{border:1px dashed rgba(235,240,248,.58)!important;outline:0!important;background:transparent!important;color:#e6eaf2!important;box-shadow:none!important}html[data-rblx-theme] #rblxShellPage :is(.balance,.goal,.reward,.feature,.art,.art span,.tabs,.modal-card,.modal-art,.modal-copy,.points-chart,.points-chart-item,.cash-conversion,.modal-options,.goal-controls select){border-color:color-mix(in srgb,var(--rblx-theme-accent) 46%,rgba(255,255,255,.16))!important;background:radial-gradient(circle at 88% 0,color-mix(in srgb,var(--rblx-theme-accent-2) 14%,transparent),transparent 38%),linear-gradient(145deg,var(--rblx-theme-surface),var(--rblx-theme-surface-2))!important;color:#f5f7fb!important;box-shadow:none!important}html[data-rblx-theme] #rblxShellPage :is(.pill,.modal-options button,.goal-box,.modal button.action,.close){border-color:color-mix(in srgb,var(--rblx-theme-accent) 58%,rgba(255,255,255,.16))!important;background:color-mix(in srgb,var(--rblx-theme-accent) 18%,var(--rblx-theme-surface-2))!important;color:#f5f7fb!important}body.rblx-dedicated-account-page #rbtools-account-overview :is(.acct-tab-panel,.acct-block,.acct-referral-content,.acct-transactions,.acct-bot-dashboard){overflow:visible!important;clip-path:none!important;mask-image:none!important;contain:none!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment{gap:4px!important;padding:4px!important;overflow:visible!important;border:1px solid color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 56%,rgba(255,255,255,.17))!important;border-radius:11px!important;background:var(--rblx-theme-surface-2,#0d1628)!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage #ugcInputModeSegment{grid-template-columns:repeat(3,minmax(0,1fr))!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment button{min-height:34px!important;border:1px solid transparent!important;border-radius:7px!important;background:transparent!important;color:#b9c8dc!important;box-shadow:none!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment button.is-active{border-color:var(--rblx-theme-accent-2,#6ba8ff)!important;background:linear-gradient(135deg,color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 36%,transparent),color-mix(in srgb,var(--rblx-theme-accent-2,#8bd8ff) 19%,transparent))!important;color:#fff!important;box-shadow:inset 0 -2px 0 var(--rblx-theme-accent-2,#6ba8ff),0 5px 14px color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 20%,transparent)!important}';
     document.head.appendChild(forcedToolActionStyle);
     forcedToolActionStyle.textContent += 'html[data-rblx-theme="original"] #rblxShellPage :is(.hero h1 span:last-child,.rblx-title span:last-child,.rblx-page-title span:last-child,#roblox-ugc-title span:last-child,.rblx-cleaner-title span:last-child,.tool-card-title span:last-child,.promo-card h2 span:last-child),html:not([data-rblx-theme]) #rblxShellPage :is(.hero h1 span:last-child,.rblx-title span:last-child,.rblx-page-title span:last-child,#roblox-ugc-title span:last-child,.rblx-cleaner-title span:last-child,.tool-card-title span:last-child,.promo-card h2 span:last-child){color:#ff3e4f!important;-webkit-text-fill-color:#ff3e4f!important;background:none!important;text-shadow:0 8px 22px rgba(255,62,79,.24)!important}#rblxShellPage .rblx-tool-meta-hidden :is(.metaPill,.rblx-meta-pill){display:none!important}#rblxShellPage #actionRow :is(#statsForNerdsBtn,.rblx-tool-stats-toggle),#rblxShellPage .rblx-result-actions .rblx-tool-stats-toggle{order:9!important;margin-left:6px!important}';
-    forcedToolActionStyle.textContent += 'body[data-tool-report="Background Changer"] #rblxShellPage .rblx-cleaner-title.tool-card-title span:last-child{color:#f8fbff!important;-webkit-text-fill-color:#f8fbff!important;text-shadow:none!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-card{border-color:rgba(94,167,255,.38)!important;background:radial-gradient(circle at 94% 4%,rgba(83,177,255,.12),transparent 30%),linear-gradient(145deg,#162841,#0e192b)!important;box-shadow:0 16px 34px rgba(0,0,0,.22),inset 0 1px rgba(255,255,255,.05)!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-kicker{border-color:rgba(119,191,255,.38)!important;background:rgba(69,142,220,.15)!important;color:#dceeff!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-btn{border-color:rgba(105,180,255,.48)!important;background:rgba(44,104,167,.24)!important;box-shadow:none!important}body[data-tool-report="Background Changer"] #rblxShellPage .share-copy-btn{border-color:rgba(105,180,255,.5)!important;background:linear-gradient(135deg,#285b92,#173e68)!important;box-shadow:none!important}';
-    /* Tool-page shares intentionally use one compact clothing-style surface. */
-    forcedToolActionStyle.textContent += 'body[data-tool-report] #rblxShellPage .share-card{border-color:rgba(94,139,224,.30)!important;background:radial-gradient(circle at top right,rgba(60,103,174,.13),transparent 32%),linear-gradient(180deg,rgba(21,34,57,.97),rgba(10,17,30,.98))!important;box-shadow:0 16px 34px rgba(0,0,0,.18),inset 0 1px rgba(255,255,255,.04)!important}body[data-tool-report] #rblxShellPage .share-kicker{display:none!important}body[data-tool-report] #rblxShellPage .share-card h3{margin-top:0!important}body[data-tool-report] #rblxShellPage .share-btn{border-color:rgba(94,167,255,.68)!important;background:rgba(24,62,105,.72)!important;box-shadow:none!important}body[data-tool-report] #rblxShellPage .share-copy-btn{border:0!important;background:#19395d!important;box-shadow:none!important}';
+    forcedToolActionStyle.textContent += 'body[data-tool-report="Background Changer"] #rblxShellPage .rblx-cleaner-title.tool-card-title span:last-child{color:#f8fbff!important;-webkit-text-fill-color:#f8fbff!important;text-shadow:none!important}';
+    var greenActions = `html[data-rblx-theme] :is(body, #rblxShellPage) :is(
+      button[id*="download" i], a[id*="download" i], a[download], button.download, a.download,
+      .packages .package > button, .token-robux-link, .robux-checkout-link,
+      a.checkout[href*="checkout"], #plusCheckoutBtn, #proCheckoutBtn,
+      .ai-post-button[data-asset-purchase], .rblx-token-promo .rblx-membership-promo-action
+    ):not(.is-owned, a[href^="roblox:"], a[href*="roblox.com/games/"])`;
+    forcedToolActionStyle.textContent += `
+      body[data-tool-report] #rblxShellPage .share-kicker { display:none !important; }
+      body[data-tool-report] #rblxShellPage .share-card h3 { margin-top:0 !important; }
+      html[data-rblx-theme]:not([data-rblx-theme="original"]) body #rblxShellPage :is(.share-card, .rblx-calc-share-card):not(.code-post-share) {
+        border-color:color-mix(in srgb, var(--rblx-theme-accent) 42%, transparent) !important;
+        background:radial-gradient(circle at top right, color-mix(in srgb, var(--rblx-theme-accent) 16%, transparent), transparent 36%),
+          linear-gradient(145deg, var(--rblx-theme-surface), var(--rblx-theme-surface-2)) !important;
+      }
+      html[data-rblx-theme]:not([data-rblx-theme="original"]) body #rblxShellPage :is(.share-card, .rblx-calc-share-card):not(.code-post-share) :is(.share-btn, .share-copy-btn) {
+        border:1px solid color-mix(in srgb, var(--rblx-theme-accent) 62%, transparent) !important;
+        background:color-mix(in srgb, var(--rblx-theme-accent) 20%, var(--rblx-theme-surface-2)) !important;
+        color:#f8faff !important;
+        box-shadow:none !important;
+      }
+      html[data-rblx-theme]:not([data-rblx-theme="original"]) body #rblxShellPage :is(.share-card, .rblx-calc-share-card):not(.code-post-share) :is(.share-btn, .share-copy-btn):is(:hover, :focus-visible) {
+        background:color-mix(in srgb, var(--rblx-theme-accent) 35%, var(--rblx-theme-surface-2)) !important;
+      }
+
+      @keyframes rblxGreenActionGlow {
+        0%, 100% { outline-offset:1px; text-shadow:0 0 3px rgba(157, 255, 197, .2); }
+        50% { outline-offset:3px; text-shadow:0 0 9px rgba(157, 255, 197, .65); }
+      }
+      ${greenActions} {
+        border-color:#54dc90 !important;
+        background:linear-gradient(135deg, #167840, #095b30) !important;
+        color:#fff !important;
+        -webkit-text-fill-color:#fff !important;
+        font-weight:900 !important;
+        transition:filter .18s ease, transform .18s ease;
+      }
+      ${greenActions}:not(:disabled, .disabled, [aria-disabled="true"]) {
+        box-shadow:0 4px 14px rgba(33, 216, 112, .24);
+      }
+      ${greenActions}:not(:disabled, .disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
+        filter:brightness(1.14) !important;
+        transform:translateY(-1px);
+        animation:rblxGreenActionGlow 1.4s ease-in-out infinite !important;
+        outline:1px solid #9dffc5;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        ${greenActions} { animation:none !important; transition:none !important; transform:none !important; }
+      }
+    `;
   }
 
   function initShell() {
@@ -7495,6 +7670,7 @@
     initSharedHomeBannerAds();
     initSharedMobileBannerAds();
     initShellSidebarAds();
+    initLiveAuthors();
     initQuestInteractions();
     renderToolBookmarks();
     initSharedToolShowcase();

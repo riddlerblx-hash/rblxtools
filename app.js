@@ -1577,8 +1577,8 @@ function buildPublicCommunityPost(post, viewer) {
   return { id: post.id, title: post.title, body: post.body, category: post.category, createdAt: post.createdAt, authorId: post.authorId, authorName: post.authorName, authorAvatarUrl: post.authorAvatarUrl, pinned: post.pinned, status: post.status, rating: post.rating, pinnedCommentId: post.pinnedCommentId, linkLabel: post.linkLabel, linkUrl: post.linkUrl, likes: Object.keys(post.likedBy).length, liked: Boolean(viewerId && post.likedBy[viewerId]), comments, commentCount: comments.length, viewerId, viewerIsOwner, viewerIsAdmin, viewerCanManage: viewerIsOwner || viewerIsAdmin };
 }
 
-function getCommunityAvatarUrl(user) {
-  const savedAvatar = readCommunityProfiles()[String(user?.id || "")]?.avatarUrl;
+function getCommunityAvatarUrl(user, profiles = readCommunityProfiles()) {
+  const savedAvatar = profiles[String(user?.id || "")]?.avatarUrl;
   return cleanText(savedAvatar || user?.avatar_url || user?.avatarUrl || user?.user_metadata?.avatar_url || user?.user_metadata?.avatarUrl || user?.raw_user_meta_data?.avatar_url || user?.raw_user_meta_data?.avatarUrl || "", 2000);
 }
 
@@ -1612,25 +1612,48 @@ function getCommunityProfileRecord(user) {
   };
 }
 
+async function loadPublicAuthorProfiles(ids) {
+  const valid = [...new Set(ids.map(String))].filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id));
+  if (!valid.length) return {};
+  const rows = await supabaseRequest(buildAuthTablePath("?id=in.(" + valid.join(",") + ")&select=*"), { timeoutMs: 5000 });
+  const saved = readCommunityProfiles();
+  return Object.fromEntries(rows.map((user) => {
+    const membership = getEffectiveMembership(user);
+    const plan = membership?.premiumActive && ["plus", "pro"].includes(membership.plan) ? membership.plan : "free";
+    return [String(user.id), { name: getVerifiedMemberDisplayName(user, saved[user.id]?.displayName), avatarUrl: getCommunityAvatarUrl(user, saved), plan }];
+  }));
+}
+
+function applyPublicCommentProfiles(comments, profiles) {
+  return comments.map((comment) => {
+    const author = profiles[String(comment.userId)];
+    return author ? { ...comment, authorName: author.name, avatarUrl: author.avatarUrl, plan: author.plan } : comment;
+  });
+}
+
+app.get("/api/public-author-profiles", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const ids = String(req.query.ids || "").split(",").slice(0, 50);
+    return res.json({ profiles: await loadPublicAuthorProfiles(ids) });
+  } catch (_error) {
+    return res.status(503).json({ error: "Author profiles are temporarily unavailable." });
+  }
+});
+
 async function enrichCommunityPostIdentity(post, viewer) {
   const publicPost = buildPublicCommunityPost(post, viewer);
   const userIds = [...new Set([publicPost.authorId, ...publicPost.comments.map((comment) => comment.userId)].filter(Boolean).map(String))];
-  const profiles = new Map();
-  await Promise.all(userIds.map(async (userId) => {
-    const user = await getAuthUserById(userId);
-    if (!user) return;
-    const membership = await resolveMembershipSnapshot(user);
-    profiles.set(userId, { name: cleanText(user.display_name || user.username || user.email?.split("@")[0] || "Member", 80), avatarUrl: getCommunityAvatarUrl(user), plan: String(membership?.plan || "free").toLowerCase() });
-  }));
-  const author = profiles.get(String(publicPost.authorId || ""));
+  const profiles = await loadPublicAuthorProfiles(userIds).catch(() => ({}));
+  const author = profiles[String(publicPost.authorId || "")];
   return {
     ...publicPost,
     authorName: author?.name || publicPost.authorName,
-    authorAvatarUrl: author?.avatarUrl || publicPost.authorAvatarUrl || "",
+    authorAvatarUrl: author ? author.avatarUrl : publicPost.authorAvatarUrl || "",
     authorPlan: author?.plan || "free",
     comments: publicPost.comments.map((comment) => {
-      const profile = profiles.get(String(comment.userId || ""));
-      return { ...comment, authorName: profile?.name || comment.authorName, avatarUrl: profile?.avatarUrl || comment.avatarUrl || "", plan: profile?.plan || comment.plan || "free" };
+      const profile = profiles[String(comment.userId || "")];
+      return { ...comment, authorName: profile?.name || comment.authorName, avatarUrl: profile ? profile.avatarUrl : comment.avatarUrl || "", plan: profile?.plan || comment.plan || "free" };
     }),
   };
 }
@@ -9332,6 +9355,7 @@ app.post("/api/community-profile", async (req, res) => {
       if (Object.prototype.hasOwnProperty.call(body, "displayName") && String(body.displayName || "").trim()) record.displayName = cleanText(body.displayName, 80);
     }
     record.updatedAt = new Date().toISOString(); next[String(user.id)] = record; writeCommunityProfiles(next);
+    io.emit("public-author-updated", String(user.id));
     return res.json({ ok: true, profile: { ...getCommunityProfileRecord(user), createdAt: user.created_at || null }, avatarUrl: avatarUrl || getCommunityAvatarUrl(user) });
   } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not save this profile picture." }); }
 });
@@ -9734,7 +9758,7 @@ app.get("/api/members/:userId", async (req, res) => {
     const profileDislikes = reactionValues.filter((value) => value === "dislike").length;
     const viewerFollowing = Boolean(viewerId && communityState.follows?.[memberId]?.[viewerId]);
     const hideAds = Boolean(viewerMembership?.premiumActive) && String(viewerMembership?.plan || "").toLowerCase() === "pro";
-    return res.json({ ok: true, member, followerCount: followerIds.length, followingCount: followingIds.length, canFollow: Boolean(viewerId && viewerId !== memberId), viewerFollowing, canReact: Boolean(viewerId && viewerId !== memberId), viewerProfileReaction: viewerId ? String(profileReactions[viewerId] || "") : "", profileLikes, profileDislikes, canViewMemberId: Boolean(viewer && isAdminUser(viewer)), hideAds, aiAssets, codePosts, comments: profileComments, stats: { aiTokensTipped, codeVotes, codeReports } });
+    return res.json({ ok: true, member, followerCount: followerIds.length, followingCount: followingIds.length, canFollow: Boolean(viewerId && viewerId !== memberId), viewerFollowing, canReact: Boolean(viewerId && viewerId !== memberId), viewerProfileReaction: viewerId ? String(profileReactions[viewerId] || "") : "", profileLikes, profileDislikes, canViewMemberId: Boolean(viewer && isAdminUser(viewer)), hideAds, aiAssets, codePosts, comments: applyPublicCommentProfiles(profileComments, await loadPublicAuthorProfiles(profileComments.map((comment) => comment.userId)).catch(() => ({}))), stats: { aiTokensTipped, codeVotes, codeReports } });
   } catch (error) { return res.status(500).json({ error: error.message || "Could not load this member profile." }); }
 });
 
@@ -9861,7 +9885,7 @@ app.get("/api/ugc/community/:taskId", async (req, res) => {
     leaders[tipperId] = current;
     return leaders;
   }, {})).sort((left, right) => right.amount - left.amount).slice(0, 5);
-  return res.json({ ok: true, item: { ...communityItem, comments, pinnedCommentId: post.pinnedCommentId, viewerId, tips: post.tips.slice(-8).reverse(), tipLeaderboard, creator: { id: item.creatorId, name: communityItem.creatorName, avatarUrl: communityItem.creatorAvatarUrl, followers: Object.keys(followers).length, isFollowing: Boolean(viewerId && followers[viewerId]) } } });
+  return res.json({ ok: true, item: { ...communityItem, comments: applyPublicCommentProfiles(comments, await loadPublicAuthorProfiles(comments.map((comment) => comment.userId)).catch(() => ({}))), pinnedCommentId: post.pinnedCommentId, viewerId, tips: post.tips.slice(-8).reverse(), tipLeaderboard, creator: { id: item.creatorId, name: communityItem.creatorName, avatarUrl: communityItem.creatorAvatarUrl, followers: Object.keys(followers).length, isFollowing: Boolean(viewerId && followers[viewerId]) } } });
 });
 
 app.post("/api/ugc/community/:taskId/view", async (req, res) => {
@@ -14728,30 +14752,20 @@ app.get("/api/codes/:slug", async (req, res) => {
   try {
     const viewer = await getOptionalCommunityUser(req);
     const guide = await codesPlatform.getGame(req.params.slug, viewer?.id);
-    const authors = new Map();
-    function loadAuthor(id) {
-      if (!id) return Promise.resolve(null);
-      const key = String(id);
-      if (!authors.has(key)) authors.set(key, getAuthUserById(key).catch(() => null));
-      return authors.get(key);
-    }
-    const commentUsers = Promise.all((guide?.comments || []).map(async (comment) => [comment, await loadAuthor(comment?.userId)]));
-    if (guide?.game?.authorUserId) {
-      const communityState = readAIUGCCommunityState();
-      guide.game.viewerFollowingAuthor = Boolean(viewer?.id && communityState.follows?.[String(guide.game.authorUserId)]?.[String(viewer.id)]);
-      const author = await loadAuthor(guide.game.authorUserId);
-      if (author) {
-        guide.game.authorName = cleanText(author.display_name || author.username || guide.game.authorName || "RBLXTools Staff", 80);
-        guide.game.authorAvatarUrl = getCommunityAvatarUrl(author);
+    if (guide) {
+      const authorId = String(guide.game?.authorUserId || "");
+      const comments = Array.isArray(guide.comments) ? guide.comments : [];
+      const profiles = await loadPublicAuthorProfiles([authorId, ...comments.map((comment) => comment.userId)]).catch(() => ({}));
+      if (authorId) {
+        const communityState = readAIUGCCommunityState();
+        guide.game.viewerFollowingAuthor = Boolean(viewer?.id && communityState.follows?.[authorId]?.[String(viewer.id)]);
+        const author = profiles[authorId];
+        if (author) {
+          guide.game.authorName = author.name;
+          guide.game.authorAvatarUrl = author.avatarUrl;
+        }
       }
-    }
-    if (guide?.comments && Array.isArray(guide.comments)) {
-      (await commentUsers).forEach(([comment, author]) => {
-        if (!comment || !author) return;
-        comment.authorName = cleanText(author.display_name || author.username || comment.authorName || "Member", 80);
-        comment.avatarUrl = getCommunityAvatarUrl(author) || comment.avatarUrl || "";
-        comment.plan = String(getEffectiveMembership(author)?.plan || "free").toLowerCase();
-      });
+      guide.comments = applyPublicCommentProfiles(comments, profiles);
     }
     return guide ? res.json(guide) : res.status(404).json({ error: "Code guide not found." });
   } catch (_error) { return res.status(500).json({ error: "Could not load this Roblox code guide." }); }
