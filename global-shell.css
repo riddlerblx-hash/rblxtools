@@ -5014,17 +5014,9 @@ body.rblx-home-page .home-grid-top > .plus-card.rblx-pro-promo {
 .rblx-membership-promo-title { margin: 18px 0 8px !important; color: #fff8d8 !important; font-size: clamp(27px, 3vw, 42px) !important; line-height: .94 !important; letter-spacing: -1.3px; }
 .rblx-membership-promo-copy { margin: 0 !important; color: #f3e5bd !important; font-size: 12px !important; font-weight: 700; line-height: 1.5; }
 .rblx-membership-promo-perks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 16px; }
-.rblx-membership-promo-perks span { min-height: 34px; display: flex; align-items: center; padding: 7px 9px; border: 1px solid rgba(255, 224, 134, .26); border-radius: 10px; color: #fff6d9; background: rgba(32, 23, 8, .38); font-size: 10px; font-weight: 800; line-height: 1.2; }
-.rblx-membership-promo-perks .perk-info { display: inline-flex; min-height: 0; width: 15px; height: 15px; margin-left: 4px; padding: 0; align-items: center; justify-content: center; flex: 0 0 15px; border: 1px solid rgba(184, 255, 213, .68); border-radius: 50%; background: rgba(14, 38, 45, .78); color: #b8ffd5; font-size: 8px; font-weight: 900; line-height: 1; cursor: help; }
+.rblx-membership-promo-perks span:not(.perk-info) { min-height: 34px; display: flex; align-items: center; padding: 7px 9px; border: 1px solid rgba(255, 224, 134, .26); border-radius: 10px; color: #fff6d9; background: rgba(32, 23, 8, .38); font-size: 10px; font-weight: 800; line-height: 1.2; }
 .rblx-shell-info-tooltip { position: fixed; z-index: 2147483647; width: min(280px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid rgba(102, 218, 255, .46); border-radius: 10px; background: linear-gradient(145deg, rgba(21, 42, 70, .99), rgba(9, 18, 34, .99)); box-shadow: 0 16px 34px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(203, 240, 255, .14); color: #e8f6ff; font-size: 12px; font-weight: 750; line-height: 1.38; pointer-events: none; }
-.perk-info { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px; padding: 0; border: 1px solid rgba(184, 255, 213, .68); border-radius: 50%; background: rgba(14, 38, 45, .66); color: #b8ffd5; font-size: 8px; font-weight: 900; line-height: 1; cursor: help; vertical-align: middle; }
-.rblx-membership-promo-perks .perk-info,
-.rblx-membership-promo .perk-info {
-  box-sizing: border-box; min-width: 16px; max-width: 16px; width: 16px; min-height: 16px; max-height: 16px; height: 16px;
-  flex: 0 0 16px; aspect-ratio: 1 / 1; margin: 0 0 0 6px; padding: 0; border: 1px solid rgba(111, 222, 220, .82);
-  border-radius: 50%; background: #0b1929; color: #b8fff2; box-shadow: inset 0 1px 0 rgba(196, 255, 252, .16), 0 1px 5px rgba(0,0,0,.24);
-  font: 900 9px/14px Arial, sans-serif; vertical-align: middle;
-}
+.perk-info { display: inline-flex; box-sizing: border-box; flex: 0 0 15px; min-width: 15px; min-height: 15px; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px; padding: 0; border: 1px solid rgba(184, 255, 213, .68); border-radius: 50%; background: rgba(14, 38, 45, .66); color: #b8ffd5; font-size: 8px; font-weight: 900; line-height: 1; cursor: help; vertical-align: middle; }
 .rblx-shell-chat-name-button:hover > span:last-child { color: #86c9ff; text-decoration: underline; text-underline-offset: 2px; }
 .rblx-shell-profile-preview-bio { display: -webkit-box; overflow: hidden; margin-top: 2px; color: #c5d8ee; font-size: 10px; line-height: 1.28; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .rblx-shell-profile-preview-joined { color: #86b6dc; font-size: 9px; font-weight: 800; }
@@ -5034,7 +5026,7 @@ body.rblx-home-page .home-grid-top > .plus-card.rblx-pro-promo {
 @keyframes rblxProPromoSweep { 0%, 20% { transform: translateX(-170%) rotate(11deg); opacity: 0; } 45% { opacity: .92; } 72%, 100% { transform: translateX(410%) rotate(11deg); opacity: 0; } }
 @keyframes rblxProPromoPulse { 0%, 100% { box-shadow: inset 0 1px 0 rgba(255, 245, 191, .45), 0 22px 48px rgba(172, 109, 18, .28); } 50% { box-shadow: inset 0 1px 0 rgba(255, 245, 191, .6), 0 26px 56px rgba(218, 151, 30, .4), 0 0 0 1px rgba(255, 221, 122, .18); } }
 
-@media (max-width: 620px) { .rblx-membership-promo-perks { grid-template-columns: 1fr; } .rblx-membership-promo-perks span { min-height: 30px; } }
+@media (max-width: 620px) { .rblx-membership-promo-perks { grid-template-columns: 1fr; } .rblx-membership-promo-perks span:not(.perk-info) { min-height: 30px; } }
 
 /* Site-wide visual system: one quiet midnight surface, with red reserved for actions. */
 :root {
@@ -6081,8 +6073,8 @@ body.rblx-home-page .home-grid-top > .plus-card .rblx-membership-promo-price-box
 body.rblx-shell-ready .rblx-shell-page .plus-card .plus-promo .rblx-membership-promo-price-box small { margin-top:5px; color:var(--promo-copy, #d8e1ed); font-size:8px; font-weight:900; letter-spacing:.08em; text-transform:uppercase; }
 body.rblx-home-page .home-grid-top > .plus-card .rblx-membership-promo-perks,
 body.rblx-shell-ready .rblx-shell-page .plus-card .plus-promo .rblx-membership-promo-perks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:16px; }
-body.rblx-home-page .home-grid-top > .plus-card .rblx-membership-promo-perks span,
-body.rblx-shell-ready .rblx-shell-page .plus-card .plus-promo .rblx-membership-promo-perks span { min-height:34px; display:flex; align-items:center; gap:7px; padding:7px 9px; border:1px solid var(--promo-line, rgba(239,246,255,.28)); border-radius:10px; color:var(--promo-ink, #f5f9ff); background:var(--promo-chip, rgba(7,14,25,.45)); font-size:10px; font-weight:850; line-height:1.15; }
+body.rblx-home-page .home-grid-top > .plus-card .rblx-membership-promo-perks span:not(.perk-info),
+body.rblx-shell-ready .rblx-shell-page .plus-card .plus-promo .rblx-membership-promo-perks span:not(.perk-info) { min-height:34px; display:flex; align-items:center; gap:7px; padding:7px 9px; border:1px solid var(--promo-line, rgba(239,246,255,.28)); border-radius:10px; color:var(--promo-ink, #f5f9ff); background:var(--promo-chip, rgba(7,14,25,.45)); font-size:10px; font-weight:850; line-height:1.15; }
 body.rblx-home-page .home-grid-top > .plus-card .rblx-membership-promo-perks b,
 body.rblx-shell-ready .rblx-shell-page .plus-card .plus-promo .rblx-membership-promo-perks b { color:var(--promo-marker, #eaf3ff); font-size:16px; line-height:1; }
 body.rblx-home-page .home-grid-top > .plus-card .rblx-membership-promo-section,

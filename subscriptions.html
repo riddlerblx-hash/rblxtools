@@ -1569,7 +1569,7 @@
             </div>
 
             <div class="plus-cta-group">
-              <button id="plusCheckoutBtn" class="cta" type="button">Try Now</button>
+              <button id="plusCheckoutBtn" class="cta" type="button">Subscribe for $1.00/mo</button>
               <div class="robux-checkout-divider" aria-hidden="true">OR</div>
               <a class="cta secondary cta-link robux-checkout-link" href="https://discord.gg/SXKbEw4zwZ" target="_blank" rel="noopener noreferrer">Pay with Robux</a>
             </div>
@@ -1661,7 +1661,7 @@
 
             <div class="note-box">Best for power users who want the widest thumbnail controls and heavier creator workflows.</div>
             <div class="plus-cta-group">
-              <button id="proCheckoutBtn" class="cta" type="button">Try Now</button>
+              <button id="proCheckoutBtn" class="cta" type="button">Subscribe for $2.50/mo</button>
               <div class="robux-checkout-divider" aria-hidden="true">OR</div>
               <a class="cta secondary cta-link robux-checkout-link" href="https://discord.gg/SXKbEw4zwZ" target="_blank" rel="noopener noreferrer">Pay with Robux</a>
             </div>
@@ -1774,7 +1774,7 @@
       var proAnnualTokenHighlight = document.getElementById("proAnnualTokenHighlight");
       var billingInterval = "month";
       var membershipPricing = null;
-      var proSaleStatus = { active:true, code:"LETSGOPRO", remaining:6, maxRedemptions:6 };
+      var proSaleStatus = { active:true, percentOff:50 };
       var currentMembershipPlan = "free";
         var loginRedirectTimer = 0;
         var loginCountdownTimer = 0;
@@ -1791,7 +1791,24 @@
           return new Intl.NumberFormat("en-US", { style:"currency", currency:String(price && price.currency || "usd").toUpperCase(), minimumFractionDigits:2 }).format((Number(price && price.unitAmount) || 0) / 100);
         }
 
+        function selectedMembershipPrice(plan) {
+          var price = membershipPricing?.[plan]?.[billingInterval];
+          if (!price && billingInterval === "month") price = { unitAmount: plan === "pro" ? 500 : 100, currency: "usd" };
+          if (plan !== "pro" || billingInterval !== "month" || !proSaleStatus.active) return price;
+          var discount = proSaleStatus.percentOff ? Math.round(price.unitAmount * proSaleStatus.percentOff / 100) : Number(proSaleStatus.amountOff || 0);
+          return { ...price, unitAmount: Math.max(0, price.unitAmount - discount) };
+        }
+
+        function subscribeLabel(plan) {
+          var price = selectedMembershipPrice(plan);
+          if (!price) return "Subscribe";
+          return "Subscribe for " + formatMembershipPrice(price) + (billingInterval === "year" ? "/yr" : "/mo");
+        }
+
         function updateBillingUi() {
+          var ownsPro = currentMembershipPlan === "pro";
+          if (plusCheckoutBtn) plusCheckoutBtn.textContent = ownsPro ? "Included with Pro" : currentMembershipPlan === "plus" ? "Plus Plan Active" : subscribeLabel("plus");
+          if (proCheckoutBtn) proCheckoutBtn.textContent = ownsPro ? "Pro Plan Active" : subscribeLabel("pro");
           billingButtons.forEach(function(button) {
             var active = button.getAttribute("data-billing") === billingInterval;
             button.classList.toggle("is-active", active);
@@ -1800,9 +1817,9 @@
           var annualListPrices = { plus:{ unitAmount:1199, currency:"usd" }, pro:{ unitAmount:4999, currency:"usd" } };
           priceValues.forEach(function(element) {
             var plan = element.getAttribute("data-membership-price");
-            var price = membershipPricing && membershipPricing[plan] && membershipPricing[plan][billingInterval];
+            var price = selectedMembershipPrice(plan);
             var annualListPrice = annualListPrices[plan];
-            if (plan === "pro" && billingInterval === "month" && proSaleStatus.active) element.innerHTML = '<span class="sale-price-old">$5.00</span><span class="annual-sale-price">$2.50</span>';
+            if (plan === "pro" && billingInterval === "month" && proSaleStatus.active) element.innerHTML = '<span class="sale-price-old">' + formatMembershipPrice(membershipPricing?.pro?.month || { unitAmount:500 }) + '</span><span class="annual-sale-price">' + formatMembershipPrice(price) + '</span>';
             else if (price && billingInterval === "year" && annualListPrice) element.innerHTML = '<span class="annual-list-price">' + formatMembershipPrice(annualListPrice) + '</span><span class="annual-sale-price">' + formatMembershipPrice(price) + '</span>';
             else if (price) element.textContent = formatMembershipPrice(price);
           });
@@ -1838,7 +1855,11 @@
 
         async function loadMembershipPricing() {
           try {
-            var pricing = await apiRequest("/auth/membership-pricing");
+            var [pricing, sale] = await Promise.all([
+              apiRequest("/auth/membership-pricing").catch(function () { return null; }),
+              apiRequest("/auth/pro-sale-status").catch(function () { return null; }),
+            ]);
+            if (sale && typeof sale.active === "boolean") proSaleStatus = sale;
             if (pricing && pricing.plus && pricing.pro) membershipPricing = pricing;
             var annualAvailable = Boolean(membershipPricing && membershipPricing.plus && membershipPricing.plus.year && membershipPricing.pro && membershipPricing.pro.year);
             billingButtons.forEach(function(button) {
@@ -2125,12 +2146,10 @@
 
         if (plusCheckoutBtn) {
           if (isPlus || isPro) {
-            plusCheckoutBtn.textContent = isPro ? "Included with Pro" : "Plus Plan Active";
             plusCheckoutBtn.classList.add("is-owned");
             plusCheckoutBtn.disabled = false;
             setStatus(plusStatusEl, isPro ? "Pro includes every Plus benefit on this account." : "You already own the Plus plan on this account.", "success");
           } else {
-            plusCheckoutBtn.textContent = "Try Now";
             plusCheckoutBtn.classList.remove("is-owned");
             plusCheckoutBtn.disabled = false;
             setStatus(plusStatusEl, "", "");
@@ -2138,7 +2157,6 @@
         }
 
         if (proCheckoutBtn) {
-          proCheckoutBtn.textContent = isPro ? "Pro Plan Active" : "Try Now";
           proCheckoutBtn.classList.toggle("is-owned", isPro);
           proCheckoutBtn.disabled = false;
           setStatus(proStatusEl, isPro ? "You already own the Pro plan on this account." : "", isPro ? "success" : "");
