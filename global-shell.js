@@ -7282,8 +7282,13 @@
     function render(questGroups) {
       var groups = [{ key: "global", label: "Global" }, { key: "daily", label: "Daily" }, { key: "weekly", label: "Weekly" }, { key: "monthly", label: "Monthly" }];
       var renderQuest = function (quest) {
-        var progress = Math.min(Number(quest.target || 0), Number(quest.progress || 0));
-        return '<article class="rblx-shell-quest' + (quest.completed ? ' is-complete' : '') + '"><strong>' + escapeHtml(quest.title || "Quest") + '</strong><span>' + escapeHtml(quest.description || "Complete this quest to earn XP.") + '</span><div><b>' + progress.toLocaleString() + ' / ' + Number(quest.target || 0).toLocaleString() + '</b><em>' + (quest.completed ? 'Done' : '+' + Number(quest.xp || 0) + ' XP') + '</em></div></article>';
+        var target = Math.max(0, Number(quest.target) || 0);
+        var progress = quest.completed ? target : Math.max(0, Math.min(target, Number(quest.progress) || 0));
+        var title = escapeHtml(quest.title || "Quest");
+        return '<article class="rblx-shell-quest' + (quest.completed ? ' is-complete' : '') + '">' +
+          '<strong>' + title + '</strong><span>' + escapeHtml(quest.description || "Complete this quest to earn XP.") + '</span>' +
+          '<div><b>' + progress.toLocaleString() + ' / ' + target.toLocaleString() + '</b><em>' + (quest.completed ? '✓ Done' : '+' + Number(quest.xp || 0) + ' XP') + '</em></div>' +
+          '<progress class="rblx-shell-quest-progress" aria-label="' + title + ' progress" value="' + (target ? progress : Number(Boolean(quest.completed))) + '" max="' + (target || 1) + '"></progress></article>';
       };
       var sections = groups.map(function (group) {
         var quests = Array.isArray(questGroups?.[group.key]) ? questGroups[group.key].slice(0, group.key === "global" ? 1 : 3) : [];

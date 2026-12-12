@@ -1026,13 +1026,16 @@
     }
 
     @media (max-width: 940px) {
-      .top-grid { grid-template-columns: 1fr; }
-      .showcase-layout { grid-template-columns: 1fr; }
+      .top-grid { grid-template-columns: minmax(0, 1fr); }
+      .top-grid > *, .side-stack > *, #result { min-width: 0; }
+      .showcase-layout { grid-template-columns: minmax(0, 1fr); }
       .logo-preview { height: 180px; }
       .perk-list { grid-template-columns: 1fr 1fr; }
     }
 
     @media (max-width: 620px) {
+      .template-grid { width: min(100%, 263px); grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: none; }
+      .template-grid div { aspect-ratio: 1; font-size: clamp(14px, 5vw, 26px); }
       .video-copy, .plus-actions { align-items: flex-start; flex-direction: column; }
       .perk-list { grid-template-columns: 1fr; }
       .tool-actions { width: 100%; }
