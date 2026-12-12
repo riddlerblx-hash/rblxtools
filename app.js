@@ -4583,6 +4583,15 @@ async function createAuthUser(email, password) {
     updated_at: nowIso,
   });
 
+  // Reserve the welcome ticket before inserting the account. Both signup
+  // methods use this path, and retries with an existing account do not.
+  const wheelState = readReferralProgram();
+  wheelState.wheelTickets.push({
+    id: randomUUID(), userId: payload.id, sourceType: "signup",
+    createdAt: nowIso, spentAt: null, status: "available",
+  });
+  writeReferralProgram(wheelState);
+
   let rows;
   let insertPayload = payload;
   while (true) {
@@ -8425,22 +8434,36 @@ app.post("/api/wheel-of-fortune/spin", async (req, res) => {
     if (ticket) { ticket.status = "spinning"; ticket.spentAt = spin.createdAt; ticket.prizeId = prize.id; }
     state.wheelSpins.push(spin);
     writeReferralProgram(state);
+    function persistSpinResult() {
+      // Other signups and spins can write to the store while the award is pending.
+      const latest = readReferralProgram();
+      const savedSpin = latest.wheelSpins.find((entry) => entry.id === spin.id);
+      if (savedSpin) Object.assign(savedSpin, spin);
+      const savedTicket = ticket && latest.wheelTickets.find((entry) => entry.id === ticket.id);
+      if (savedTicket) {
+        Object.assign(savedTicket, ticket);
+        if (!ticket.prizeId) delete savedTicket.prizeId;
+      }
+      writeReferralProgram(latest);
+      return latest;
+    }
+    let updatedState;
     try {
       const award = await awardWheelPrize(user, prize, spin.id);
       if (ticket) ticket.status = "claimed";
       spin.status = "claimed";
       spin.claimedAt = new Date().toISOString();
       spin.award = award;
-      writeReferralProgram(state);
+      updatedState = persistSpinResult();
       trackDailyQuest(user, "wheel_spin", spin.id);
       addSiteNotification({ recipientId: user.id, category: "wheel", title: `Wheel of Fortune reward unlocked: ${prize.label}.`, href: "./account-overview?tab=rewards" });
     } catch (awardError) {
       if (ticket) { ticket.status = "available"; ticket.spentAt = null; delete ticket.prizeId; }
       spin.status = "failed";
-      writeReferralProgram(state);
+      persistSpinResult();
       throw awardError;
     }
-    return res.json({ ok: true, tickets: getAvailableWheelTickets(state, user.id).length, prize, spin });
+    return res.json({ ok: true, tickets: getAvailableWheelTickets(updatedState, user.id).length, prize, spin });
   } catch (error) {
     console.error("Wheel of Fortune spin failed:", error);
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not complete this spin." });

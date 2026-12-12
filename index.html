@@ -1243,6 +1243,14 @@
     @media (max-width:1080px) { .hero-links { position:static; margin-top:18px; } .workflow-rail { margin-top:28px; } }
     @media (max-width:720px) { #rblx-homepage { padding:18px 14px 38px; } .hero-card { min-height:auto; padding:27px !important; } .hero-title { font-size:clamp(43px,13vw,64px); } .workflow-rail { grid-template-columns:1fr; gap:13px; } .workflow-step { grid-template-columns:70px 1fr; align-items:center; } .workflow-step b, .workflow-step span { grid-column:2; } .workflow-step::before { grid-row:1 / span 2; grid-column:1; } }
     @media (prefers-reduced-motion:reduce) { .home-shell > section { animation:none; } }
+    .home-signup { display:grid; grid-template-columns:minmax(0, .85fr) minmax(0, 1.15fr); gap:clamp(20px, 4vw, 56px); padding:clamp(22px, 4vw, 42px); }
+    .home-signup h2 { margin:0 0 10px; font-size:clamp(28px, 4vw, 44px); letter-spacing:-.035em; }
+    .home-signup p { margin:0 0 18px; line-height:1.55; }
+    .home-signup-benefits { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px 24px; margin:0; padding-left:20px; align-content:center; line-height:1.5; }
+    .home-signup-benefits li::marker { color:var(--rblx-theme-accent-2, #78bcfc); }
+    body:has(#rblxShellAuth .rblx-shell-profile-menu) .home-signup { display:none; }
+    @media (max-width:760px) { .home-signup { grid-template-columns:minmax(0, 1fr); } }
+    @media (max-width:460px) { .home-signup-benefits { grid-template-columns:minmax(0, 1fr); } }
   </style>
   <link rel="stylesheet" href="./mobile-overrides.css?v=20260831-2" />
 </head>
@@ -1286,6 +1294,21 @@
         </article>
 
         <aside class="home-card plus-card"></aside>
+      </section>
+
+      <section class="home-card section-card home-signup" aria-labelledby="home-signup-title">
+        <div>
+          <h2 id="home-signup-title">Create a free account</h2>
+          <p>Get one free <strong>Wheel of Fortune</strong> spin when you sign up.</p>
+          <a class="btn primary" href="./login?mode=signup">Sign Up</a>
+        </div>
+        <ul class="home-signup-benefits">
+          <li>Earn XP from quests and claim daily streak rewards.</li>
+          <li>Join live chat and comment on code posts, community posts, and profiles.</li>
+          <li>Vote on working codes, report expired codes, and react to community posts.</li>
+          <li>Bookmark your favorite tools for quick access.</li>
+          <li>Customize your public profile, follow creators, and gain followers.</li>
+        </ul>
       </section>
 
       <section class="home-card section-card" id="tools-section">
