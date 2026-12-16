@@ -366,6 +366,13 @@ function getUGCGenerationTokenCost({ assetType, inputMode, withTexture, multiVie
   return meshCredits * 3 + (inputMode === "image" && withTexture ? getUGCTextureTokenCost(textureResolution) : 0);
 }
 
+function getUGCTextureAccessError(resolution, membership) {
+  const plan = membership?.premiumActive ? String(membership.plan).toLowerCase() : "";
+  if (resolution === "4k" && !["plus", "pro"].includes(plan)) return "4K textures require RBLXTools Plus or Pro.";
+  if (resolution === "8k" && plan !== "pro") return "8K textures require RBLXTools Pro.";
+  return null;
+}
+
 function getUGCTextureTokenCost(textureResolution) {
   return (textureResolution === "8k" ? 15 : 10) * 3;
 }
@@ -9013,7 +9020,8 @@ app.post("/ai/ugc/preview", async (req, res) => {
     const textureResolution = withTexture && ["4k", "8k"].includes(req.body?.textureResolution) ? req.body.textureResolution : "2k";
     const enablePbr = withTexture && Boolean(req.body?.enablePbr);
     if (textureResolution === "8k" && isUgcAsset) return res.status(400).json({ error: "8K source textures are available for Game Assets." });
-    if (textureResolution !== "2k" && !isPro) return res.status(403).json({ error: "4K and 8K textures require RBLXTools Pro." });
+    const accessError = getUGCTextureAccessError(textureResolution, membership);
+    if (accessError) return res.status(403).json({ error: accessError });
     if (enablePbr && !isPro) return res.status(403).json({ error: "PBR textures require RBLXTools Pro." });
     tokenCost = getAITokenGenerationCost(getUGCGenerationTokenCost({ assetType, inputMode, withTexture, multiView: useMultiView, textureResolution }), membership);
     await ensureSufficientAITokens(user.id, tokenCost, "No AI tokens available. Add tokens before creating another UGC model.");
@@ -9063,7 +9071,8 @@ app.post("/ai/ugc/batch", async (req, res) => {
     const textureResolution = withTexture && ["4k", "8k"].includes(req.body?.textureResolution) ? req.body.textureResolution : "2k";
     const enablePbr = withTexture && Boolean(req.body?.enablePbr);
     if (textureResolution === "8k" && isUgcAsset) return res.status(400).json({ error: "8K source textures are available for Game Assets." });
-    if (textureResolution !== "2k" && !isPro) return res.status(403).json({ error: "4K and 8K textures require RBLXTools Pro." });
+    const accessError = getUGCTextureAccessError(textureResolution, membership);
+    if (accessError) return res.status(403).json({ error: accessError });
     if (enablePbr && !isPro) return res.status(403).json({ error: "PBR textures require RBLXTools Pro." });
     const costPerImage = getAITokenGenerationCost(getUGCGenerationTokenCost({ assetType, inputMode: "image", withTexture, textureResolution }), membership);
     await ensureSufficientAITokens(user.id, costPerImage * resolvedSourceImageUrls.length, "No AI tokens available. Add tokens before creating another UGC batch.");
@@ -9113,7 +9122,8 @@ app.post("/ai/ugc/refine", async (req, res) => {
     const membership = await resolveMembershipSnapshot(user);
     const isPro = membership?.premiumActive && String(membership?.plan || "").toLowerCase() === "pro";
     const enablePbr = Boolean(req.body?.enablePbr);
-    if (textureResolution !== "2k" && !isPro) return res.status(403).json({ error: "4K and 8K textures require RBLXTools Pro." });
+    const accessError = getUGCTextureAccessError(textureResolution, membership);
+    if (accessError) return res.status(403).json({ error: accessError });
     if (enablePbr && !isPro) return res.status(403).json({ error: "PBR textures require RBLXTools Pro." });
     textureTokenCost = Math.max(1, Number(charge.textureTokenCost) || getAITokenGenerationCost(getUGCTextureTokenCost(textureResolution), membership));
     await ensureSufficientAITokens(user.id, textureTokenCost, "No AI tokens available. Add tokens before starting the texture pass.");
