@@ -1225,6 +1225,7 @@
       <div class="admin-card-inner">
         <div class="admin-card-head"><div><h2 class="admin-card-title">AI UGC GLB Cleanup</h2><p class="admin-card-copy">Removing a GLB frees only the local server copy. It does not remove the member’s saved-generation card or their Community history.</p></div><button class="admin-btn ghost" id="refreshAIUGCStorageButton" type="button">Refresh</button></div>
         <div class="admin-result" id="aiUGCStorageStatus">Loading stored UGC models...</div>
+        <div class="admin-result" id="aiUGCExperienceSummary" aria-live="polite"></div>
         <div class="admin-action-review-list" id="aiUGCStorageList"></div>
       </div>
     </section>
@@ -2354,6 +2355,11 @@
       function render(payload) {
         var assets = Array.isArray(payload.assets) ? payload.assets : [];
         status.textContent = assets.length + " saved generation" + (assets.length === 1 ? "" : "s") + " · " + formatBytes(payload.totalBytes) + " stored locally.";
+        var rated = assets.filter(function (asset) { return asset.rating > 0; });
+        var average = rated.length ? (rated.reduce(function (total, asset) { return total + asset.rating; }, 0) / rated.length).toFixed(1) + ' / 5' : 'No ratings yet';
+        var likes = assets.filter(function (asset) { return asset.feedback === 'like'; }).length;
+        var dislikes = assets.filter(function (asset) { return asset.feedback === 'dislike'; }).length;
+        document.getElementById('aiUGCExperienceSummary').textContent = 'AI generation experience · ' + average + ' (' + rated.length + ' ratings) · ' + likes + ' positive · ' + dislikes + ' negative';
         list.replaceChildren();
         if (!assets.length) { list.appendChild(makeText("p", "No saved AI UGC generations were found.")); return; }
         assets.forEach(function (asset) {
@@ -2372,6 +2378,12 @@
           var meta = makeText("div", (asset.isPublic ? "Listed in Community" : "Not listed in Community") + (asset.createdAt ? " · " + new Date(asset.createdAt).toLocaleDateString() : ""));
           meta.className = "admin-status-copy";
           info.append(title, creator, meta);
+          var experience = [asset.rating ? asset.rating + ' / 5 stars' : '', asset.feedback === 'like' ? 'Positive' : asset.feedback === 'dislike' ? 'Negative' : ''].filter(Boolean);
+          if (experience.length) {
+            var feedback = makeText('div', 'AI experience · ' + experience.join(' · '));
+            feedback.className = 'admin-status-copy';
+            info.appendChild(feedback);
+          }
           var action = document.createElement("button"); action.className = "admin-btn red"; action.type = "button";
           action.textContent = asset.modelBytes ? "Remove GLB" : "GLB removed"; action.disabled = !asset.modelBytes;
           action.onclick = async function () {

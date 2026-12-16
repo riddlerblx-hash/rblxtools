@@ -1006,6 +1006,11 @@ function savePersistentAIUGCHistory(userId, item) {
   const payload = readPersistentAIUGCHistory();
   const key = String(userId);
   const previous = Array.isArray(payload.users[key]) ? payload.users[key] : [];
+  const existing = previous.find((entry) => String(entry?.id) === String(item.id));
+  if (existing) {
+    item.feedback = existing.feedback || "";
+    item.rating = Number(existing.rating || 0);
+  }
   payload.users[key] = pruneAIUGCHistory([item, ...previous.filter((entry) => String(entry?.id) !== String(item.id))]);
   writePersistentAIUGCHistory(payload);
 }
@@ -1175,7 +1180,6 @@ async function refreshPersistentAIUGCHistory(userId) {
         updates.public = true;
       }
       updatePersistentAIUGCHistory(userId, item.id, updates);
-      if (updates.status === "SUCCEEDED") syncAIUGCCommunityOwnerEngagement(userId, { ...item, ...updates });
     } catch (error) {
       console.warn("[AI UGC HISTORY] Could not refresh task", item.id, error.message);
     }
@@ -1235,17 +1239,6 @@ function getAIUGCCommunityPost(state, taskId) {
   };
   state.posts[taskId] = post;
   return post;
-}
-
-function syncAIUGCCommunityOwnerEngagement(ownerId, item) {
-  archiveAIUGCCommunityAsset(ownerId, item);
-  const state = readAIUGCCommunityState();
-  const post = getAIUGCCommunityPost(state, String(item.id));
-  const feedback = ["like", "dislike"].includes(String(item.feedback || "")) ? String(item.feedback) : "";
-  const rating = Math.max(0, Math.min(5, Number(item.rating || 0) || 0));
-  if (feedback) post.votes[String(ownerId)] = feedback;
-  if (rating) post.ratings[String(ownerId)] = rating;
-  writeAIUGCCommunityState(state);
 }
 
 function normalizeAIUGCCommunityAsset(userId, item) {
@@ -9183,7 +9176,6 @@ app.get("/ai/ugc/tasks/:taskId", async (req, res) => {
           status: "SUCCEEDED",
         };
         savePersistentAIUGCHistory(user.id, item);
-        syncAIUGCCommunityOwnerEngagement(user.id, item);
         rewardsEngine.recordActivity({ userId: user.id, sourceKey: `ai-generation:ugc:${taskId}`, action: "ai_generation", title: "AI UGC Studio", amount: rewardsEngine.getConfig().xp.aiGeneration, note: "Completed AI UGC generation", metadata: { taskId, studio: "ugc" }, limitKey: "aiGenerationsPerDay", xpMultiplier: getPaidXpMultiplier(membership) });
         trackDailyQuest(user, "tool_use", "ugc-ai:" + taskId, { tool: "ugc-ai" });
         rewardsEngine.trackActivity({ userId: user.id, sourceKey: `ai-ugc-generation:${taskId}`, action: "ai_ugc_generation", title: "AI UGC generation", note: "Completed in AI UGC Studio", metadata: { taskId } });
@@ -9307,7 +9299,6 @@ app.post("/ai/ugc/history", async (req, res) => {
     const cover = await fetchAIUGCCover(item.thumbnailUrl);
     if (cover) storeAIUGCCover(user.id, taskId, cover.buffer);
     savePersistentAIUGCHistory(user.id, item);
-    syncAIUGCCommunityOwnerEngagement(user.id, item);
     const historyLimit = getAIUGCHistoryLimit(await resolveMembershipSnapshot(user));
     return res.json({ ok: true, item, historyLimit });
   } catch (error) {
@@ -10006,6 +9997,8 @@ app.get("/admin/ai-ugc-storage", async (req, res) => {
           title: cleanText(item?.title || "Untitled UGC", 90),
           createdAt: item?.createdAt || null,
           modelBytes,
+          feedback: ["like", "dislike"].includes(item?.feedback) ? item.feedback : "",
+          rating: Math.max(0, Math.min(5, Number(item?.rating) || 0)),
           isPublic: Boolean(community.assets?.[taskId]),
           coverUrl: `/admin/ai-ugc-storage/${encodeURIComponent(creatorId)}/${encodeURIComponent(taskId)}/cover`,
         };
@@ -10221,8 +10214,8 @@ app.post("/ai/ugc/history/:taskId/feedback", async (req, res) => {
     if (!item) {
       const charge = ugcGenerationCharges.get(taskId);
       if (charge && charge.userId !== user.id) return res.status(403).json({ error: "This UGC generation belongs to another account." });
-      const requestedType = String(req.body?.taskType || "text");
-      const taskType = charge ? (charge.taskType === "multi" ? "multi" : charge.inputMode === "image" ? "image" : "text") : (["image", "multi"].includes(requestedType) ? requestedType : "text");
+      if (!charge) return res.status(404).json({ error: "This generation is not in your history." });
+      const taskType = charge.taskType === "multi" ? "multi" : charge.inputMode === "image" ? "image" : "text";
       const taskPath = getUGCTaskPath(taskType);
       const task = await requestMeshy(taskPath + encodeURIComponent(taskId));
       if (task.status !== "SUCCEEDED") return res.status(409).json({ error: "This generation is still finishing. Please try the rating again in a moment." });
@@ -10244,7 +10237,6 @@ app.post("/ai/ugc/history/:taskId/feedback", async (req, res) => {
     const updates = { feedback: feedback || String(item.feedback || ""), rating: rating || Number(item.rating || 0) };
     updatePersistentAIUGCHistory(user.id, taskId, updates);
     const updatedItem = { ...item, ...updates };
-    syncAIUGCCommunityOwnerEngagement(user.id, updatedItem);
     return res.json({ ok: true, item: updatedItem });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not save UGC feedback." });
