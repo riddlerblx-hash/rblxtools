@@ -361,17 +361,14 @@ function cleanMeshyTaskId(value) {
   return taskId;
 }
 
-function getUGCGenerationTokenCost({ assetType, inputMode, withTexture, multiView = false }) {
-  // Meshy credits convert at 1 credit = 5 RBLXTools tokens. Image generation
-  // with texture is a single 15-credit operation, not two stacked charges.
-  if (inputMode === "image") {
-    const singleImageCost = withTexture ? 75 : 25;
-    return multiView ? singleImageCost * 2 : singleImageCost;
-  }
-  return 50;
+function getUGCGenerationTokenCost({ assetType, inputMode, withTexture, multiView = false, textureResolution }) {
+  const meshCredits = inputMode === "image" && assetType === "ugc" && !multiView ? 5 : 20;
+  return meshCredits * 3 + (inputMode === "image" && withTexture ? getUGCTextureTokenCost(textureResolution) : 0);
 }
 
-const UGC_TEXTURE_GENERATION_TOKEN_COST = 50;
+function getUGCTextureTokenCost(textureResolution) {
+  return (textureResolution === "8k" ? 15 : 10) * 3;
+}
 
 async function restoreAITokens(userId, amount) {
   const latestUser = await getAuthUserById(userId).catch(() => null);
@@ -9013,22 +9010,23 @@ app.post("/ai/ugc/preview", async (req, res) => {
     const minTriangles = isUgcAsset ? 300 : 50;
     const maxTriangles = isUgcAsset ? 4000 : 15000;
     const targetPolycount = Math.max(minTriangles, Math.min(maxTriangles, Number.parseInt(req.body?.targetPolycount, 10) || maxTriangles));
-    const textureResolution = ["2k", "4k"].includes(String(req.body?.textureResolution || "")) ? String(req.body.textureResolution) : "2k";
+    const textureResolution = withTexture && ["4k", "8k"].includes(req.body?.textureResolution) ? req.body.textureResolution : "2k";
     const enablePbr = withTexture && Boolean(req.body?.enablePbr);
-    if (textureResolution === "4k" && !isPro) return res.status(403).json({ error: "4K high-quality textures require RBLXTools Pro." });
+    if (textureResolution === "8k" && isUgcAsset) return res.status(400).json({ error: "8K source textures are available for Game Assets." });
+    if (textureResolution !== "2k" && !isPro) return res.status(403).json({ error: "4K and 8K textures require RBLXTools Pro." });
     if (enablePbr && !isPro) return res.status(403).json({ error: "PBR textures require RBLXTools Pro." });
-    tokenCost = getAITokenGenerationCost(getUGCGenerationTokenCost({ assetType, inputMode, withTexture, multiView: useMultiView }), membership);
+    tokenCost = getAITokenGenerationCost(getUGCGenerationTokenCost({ assetType, inputMode, withTexture, multiView: useMultiView, textureResolution }), membership);
     await ensureSufficientAITokens(user.id, tokenCost, "No AI tokens available. Add tokens before creating another UGC model.");
     const task = inputMode === "image"
       ? await requestMeshy(useMultiView ? "/v1/multi-image-to-3d" : "/v1/image-to-3d", { method: "POST", body: useMultiView
-        ? { image_urls: resolvedSourceImageUrls, ai_model: "latest", should_texture: withTexture, should_remesh: !isUgcAsset, target_polycount: targetPolycount, texture_resolution: textureResolution, enable_pbr: enablePbr, target_formats: ["glb"], alpha_thumbnail: true, moderation: true }
-        : { image_url: resolvedSourceImageUrls[0], model_type: modelType, ai_model: isUgcAsset ? "meshy-t2" : "latest", should_texture: withTexture, should_remesh: !isUgcAsset, target_polycount: targetPolycount, texture_resolution: textureResolution, enable_pbr: enablePbr, target_formats: ["glb"], alpha_thumbnail: true } })
+        ? { image_urls: resolvedSourceImageUrls, ai_model: "latest", should_texture: withTexture, ...(withTexture ? { texture_model: "meshy-7" } : {}), should_remesh: !isUgcAsset, target_polycount: targetPolycount, texture_resolution: textureResolution, enable_pbr: enablePbr, target_formats: ["glb"], alpha_thumbnail: true, moderation: true }
+        : { image_url: resolvedSourceImageUrls[0], model_type: modelType, ai_model: isUgcAsset ? "meshy-t2" : "latest", should_texture: withTexture, ...(withTexture ? { texture_model: "meshy-7" } : {}), should_remesh: !isUgcAsset, target_polycount: targetPolycount, texture_resolution: textureResolution, enable_pbr: enablePbr, target_formats: ["glb"], alpha_thumbnail: true } })
       : await requestMeshy("/v2/text-to-3d", { method: "POST", body: { mode: "preview", prompt, model_type: modelType, ai_model: "latest", should_remesh: modelType === "standard", target_polycount: targetPolycount, target_formats: ["glb"], alpha_thumbnail: true, moderation: true } });
     const taskId = task.result || task.id;
     const taskType = useMultiView ? "multi" : inputMode;
     const aiTokens = await debitAITokens(user.id, tokenCost, { sourceType: "ai_ugc_preview", sourceId: taskId, title: "AI UGC Studio generation", note: `${assetType} ${taskType} generation` });
     tokensDebited = true;
-    ugcGenerationCharges.set(taskId, { userId: user.id, assetType, inputMode, taskType, prompt, targetPolycount, withTexture, enablePbr, textureResolution, tokenCost, textureTokenCost: withTexture && inputMode === "text" ? getAITokenGenerationCost(UGC_TEXTURE_GENERATION_TOKEN_COST, membership) : 0, expiresAt: Date.now() + UGC_SOURCE_IMAGE_TTL_MS });
+    ugcGenerationCharges.set(taskId, { userId: user.id, assetType, inputMode, taskType, prompt, targetPolycount, withTexture, enablePbr, textureResolution, tokenCost, textureTokenCost: withTexture && inputMode === "text" ? getAITokenGenerationCost(getUGCTextureTokenCost(textureResolution), membership) : 0, expiresAt: Date.now() + UGC_SOURCE_IMAGE_TTL_MS });
     persistPendingAIUGCGeneration(user, { taskId, assetType, inputMode, taskType, prompt, targetPolycount, withTexture });
     return res.json({ ok: true, taskId, taskType, assetType, targetPolycount, textureResolution, withTexture, tokenCost, aiTokens, historyLimit: getAIUGCHistoryLimit(membership), isPro });
   } catch (error) {
@@ -9062,16 +9060,17 @@ app.post("/ai/ugc/batch", async (req, res) => {
     const minTriangles = isUgcAsset ? 300 : 50;
     const maxTriangles = isUgcAsset ? 4000 : 15000;
     const targetPolycount = Math.max(minTriangles, Math.min(maxTriangles, Number.parseInt(req.body?.targetPolycount, 10) || maxTriangles));
-    const textureResolution = ["2k", "4k"].includes(String(req.body?.textureResolution || "")) ? String(req.body.textureResolution) : "2k";
+    const textureResolution = withTexture && ["4k", "8k"].includes(req.body?.textureResolution) ? req.body.textureResolution : "2k";
     const enablePbr = withTexture && Boolean(req.body?.enablePbr);
-    if (textureResolution === "4k" && !isPro) return res.status(403).json({ error: "4K high-quality textures require RBLXTools Pro." });
+    if (textureResolution === "8k" && isUgcAsset) return res.status(400).json({ error: "8K source textures are available for Game Assets." });
+    if (textureResolution !== "2k" && !isPro) return res.status(403).json({ error: "4K and 8K textures require RBLXTools Pro." });
     if (enablePbr && !isPro) return res.status(403).json({ error: "PBR textures require RBLXTools Pro." });
-    const costPerImage = getAITokenGenerationCost(getUGCGenerationTokenCost({ assetType, inputMode: "image", withTexture }), membership);
+    const costPerImage = getAITokenGenerationCost(getUGCGenerationTokenCost({ assetType, inputMode: "image", withTexture, textureResolution }), membership);
     await ensureSufficientAITokens(user.id, costPerImage * resolvedSourceImageUrls.length, "No AI tokens available. Add tokens before creating another UGC batch.");
     const modelType = isUgcAsset ? "smart-topology" : "standard";
     const attempts = await Promise.allSettled(resolvedSourceImageUrls.map((imageUrl) => requestMeshy("/v1/image-to-3d", {
       method: "POST",
-      body: { image_url: imageUrl, model_type: modelType, ai_model: isUgcAsset ? "meshy-t2" : "latest", should_texture: withTexture, should_remesh: !isUgcAsset, target_polycount: targetPolycount, texture_resolution: textureResolution, enable_pbr: enablePbr, target_formats: ["glb"], alpha_thumbnail: true },
+      body: { image_url: imageUrl, model_type: modelType, ai_model: isUgcAsset ? "meshy-t2" : "latest", should_texture: withTexture, ...(withTexture ? { texture_model: "meshy-7" } : {}), should_remesh: !isUgcAsset, target_polycount: targetPolycount, texture_resolution: textureResolution, enable_pbr: enablePbr, target_formats: ["glb"], alpha_thumbnail: true },
     })));
     const acceptedTasks = attempts.flatMap((attempt, sourceIndex) => {
       if (attempt.status !== "fulfilled") return [];
@@ -9110,17 +9109,17 @@ app.post("/ai/ugc/refine", async (req, res) => {
     if (!charge || charge.userId !== user.id || !charge.withTexture || charge.inputMode !== "text") {
       return res.status(409).json({ error: "This preview is not eligible for a texture pass. Start a new textured generation." });
     }
-    const textureResolution = ["2k", "4k"].includes(String(req.body?.textureResolution || "")) ? String(req.body.textureResolution) : "2k";
+    const textureResolution = charge.textureResolution || "2k";
     const membership = await resolveMembershipSnapshot(user);
     const isPro = membership?.premiumActive && String(membership?.plan || "").toLowerCase() === "pro";
     const enablePbr = Boolean(req.body?.enablePbr);
-    if (textureResolution === "4k" && !isPro) return res.status(403).json({ error: "4K high-quality textures require RBLXTools Pro." });
+    if (textureResolution !== "2k" && !isPro) return res.status(403).json({ error: "4K and 8K textures require RBLXTools Pro." });
     if (enablePbr && !isPro) return res.status(403).json({ error: "PBR textures require RBLXTools Pro." });
-    textureTokenCost = Math.max(1, Number(charge.textureTokenCost) || getAITokenGenerationCost(UGC_TEXTURE_GENERATION_TOKEN_COST, membership));
+    textureTokenCost = Math.max(1, Number(charge.textureTokenCost) || getAITokenGenerationCost(getUGCTextureTokenCost(textureResolution), membership));
     await ensureSufficientAITokens(user.id, textureTokenCost, "No AI tokens available. Add tokens before starting the texture pass.");
     const task = await requestMeshy("/v2/text-to-3d", {
       method: "POST",
-      body: { mode: "refine", preview_task_id: previewTaskId, enable_pbr: enablePbr, texture_resolution: textureResolution, target_formats: ["glb"], alpha_thumbnail: true },
+      body: { mode: "refine", ai_model: "meshy-7", preview_task_id: previewTaskId, enable_pbr: enablePbr, texture_resolution: textureResolution, target_formats: ["glb"], alpha_thumbnail: true },
     });
     const taskId = task.result || task.id;
     const aiTokens = await debitAITokens(user.id, textureTokenCost, { sourceType: "ai_ugc_texture", sourceId: taskId, title: "AI UGC Studio texture pass", note: "Texture refinement" });
@@ -9164,6 +9163,7 @@ app.get("/ai/ugc/tasks/:taskId", async (req, res) => {
           taskType: existing?.taskType || charge?.taskType || taskType,
           targetPolycount: existing?.targetPolycount || charge?.targetPolycount || 4000,
           textured: existing?.textured ?? Boolean(charge?.withTexture),
+          textureResolution: charge?.textureResolution || existing?.textureResolution || "2k",
           thumbnailUrl: String(task.alpha_thumbnail_url || task.thumbnail_url || existing?.thumbnailUrl || ""),
           storedGlb,
           feedback: String(existing?.feedback || ""),
@@ -9273,6 +9273,7 @@ app.post("/ai/ugc/history", async (req, res) => {
       taskType,
       targetPolycount: charge?.targetPolycount || Number.parseInt(req.body?.targetPolycount, 10) || 4000,
       textured: charge ? charge.withTexture : Boolean(req.body?.textured),
+      textureResolution: charge?.textureResolution || existingItem?.textureResolution || "2k",
       thumbnailUrl: String(task.alpha_thumbnail_url || task.thumbnail_url || ""),
       storedGlb,
       feedback: String(existingItem?.feedback || ""),
@@ -10357,6 +10358,11 @@ app.get("/ai/ugc/tasks/:taskId/download", async (req, res) => {
     if ((!charge || charge.userId !== user.id) && !savedItem) {
       return res.status(404).json({ error: "This UGC generation is not in your history." });
     }
+    const sourceDownload = req.query.source === "8k";
+    const generation = charge?.userId === user.id ? charge : savedItem;
+    if (sourceDownload && (generation?.assetType !== "game" || generation.textureResolution !== "8k")) {
+      return res.status(404).json({ error: "This generation does not have an 8K source." });
+    }
     let modelBuffer = readValidStoredAIUGCModel(user.id, taskId);
     if (!modelBuffer) {
       // A completed generation is archived locally. Only contact Meshy again
@@ -10377,7 +10383,7 @@ app.get("/ai/ugc/tasks/:taskId/download", async (req, res) => {
       : Number.parseInt(savedItem?.targetPolycount, 10);
     const minimumLimit = assetType === "ugc" ? 300 : 50;
     const limit = Math.max(minimumLimit, Math.min(absoluteLimit, Number.isFinite(requestedLimit) ? requestedLimit : absoluteLimit));
-    const prepared = await prepareRobloxGLBDownload(modelBuffer, limit, assetType === "ugc" ? 1024 : 4096);
+    const prepared = sourceDownload ? { buffer: modelBuffer } : await prepareRobloxGLBDownload(modelBuffer, limit, assetType === "ugc" ? 1024 : 4096);
     assertGLBBinary(prepared.buffer);
     // The downloaded file was prepared server-side for this authenticated
     // account, so this is an eligible creator-tool action—not a browser ping.
