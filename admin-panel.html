@@ -783,6 +783,11 @@
     .admin-workspace-tab { flex:0 0 auto; padding:10px 14px; border:0; border-radius:8px; color:#9eacc0; background:transparent; font:800 12px var(--admin-font); cursor:pointer; transition:background .16s ease,color .16s ease; }
     .admin-workspace-tab:hover { color:#f4f7fb; background:#202a36; }
     .admin-workspace-tab[aria-selected="true"] { color:#fff; background:#2c5e92; box-shadow:inset 0 0 0 1px rgba(153,204,255,.18); }
+    .experience-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 14px; border:1px solid #283b55; padding:15px; border-radius:12px; background:#101c2b; overflow-wrap:anywhere; }
+    .experience-row b { color:#91caff; }
+    .experience-row span,.experience-row small { width:100%; color:#b6c6dc; font-size:13px; }
+    .experience-row small { font-size:11px; color:#92a6c0; }
+    #moreExperience[hidden] { display:none!important; }
     [data-admin-workspace][hidden] { display:none!important; }
     .admin-actions-grid { grid-template-columns:repeat(2,minmax(0,1fr)); padding:6px; border:1px solid #283341; border-radius:16px; background:#141b24; }
     .admin-actions-grid > .admin-card { border-color:#283341; border-radius:11px; background:#181f29; box-shadow:none; }
@@ -826,7 +831,7 @@
 
   <div class="admin-panel">
     <nav class="admin-workspace-nav" aria-label="Admin workspaces">
-      <button class="admin-workspace-tab" type="button" data-admin-tab="access" aria-selected="true">Member access</button><button class="admin-workspace-tab" type="button" data-admin-tab="live" aria-selected="false">Live events</button><button class="admin-workspace-tab" type="button" data-admin-tab="review" aria-selected="false">Code review</button><button class="admin-workspace-tab" type="button" data-admin-tab="storage" aria-selected="false">UGC storage</button><button class="admin-workspace-tab" type="button" data-admin-tab="maintenance" aria-selected="false">Maintenance</button><button class="admin-workspace-tab" type="button" data-admin-tab="developer" aria-selected="false">Developer console</button>
+      <button class="admin-workspace-tab" type="button" data-admin-tab="access" aria-selected="true">Member access</button><button class="admin-workspace-tab" type="button" data-admin-tab="live" aria-selected="false">Live events</button><button class="admin-workspace-tab" type="button" data-admin-tab="review" aria-selected="false">Code review</button><button class="admin-workspace-tab" type="button" data-admin-tab="storage" aria-selected="false">UGC storage</button><button class="admin-workspace-tab" type="button" data-admin-tab="experience" aria-selected="false">AI feedback</button><button class="admin-workspace-tab" type="button" data-admin-tab="maintenance" aria-selected="false">Maintenance</button><button class="admin-workspace-tab" type="button" data-admin-tab="developer" aria-selected="false">Developer console</button>
     </nav>
 
     <section class="admin-card admin-session-card" data-admin-workspace="access">
@@ -1220,12 +1225,25 @@
       </div>
     </section>
 
+    <div class="admin-section-label" data-admin-workspace="experience" hidden>
+      <span>AI feedback</span><h2>Generation experience</h2>
+      <p>Private feedback from UGC Studio. Each generation shows the member’s latest response. Public model reviews are excluded.</p>
+    </div>
+    <section class="admin-card" data-admin-workspace="experience" hidden>
+      <div class="admin-card-inner">
+        <div class="admin-card-head">
+          <div><h2 class="admin-card-title">Member responses</h2><p id="experienceSummary" class="admin-card-copy" role="status"></p></div>
+          <button class="admin-btn ghost" id="refreshExperience" type="button">Refresh</button>
+        </div>
+        <div id="experienceList" class="admin-action-review-list"></div>
+        <button class="admin-btn ghost" id="moreExperience" type="button" hidden>Show more</button>
+      </div>
+    </section>
     <div class="admin-section-label" data-admin-workspace="storage"><span>AI UGC storage</span><h2>Saved Model Storage</h2><p>Review locally stored GLBs without changing members’ saved-generation records.</p></div>
     <section class="admin-card" data-admin-workspace="storage">
       <div class="admin-card-inner">
         <div class="admin-card-head"><div><h2 class="admin-card-title">AI UGC GLB Cleanup</h2><p class="admin-card-copy">Removing a GLB frees only the local server copy. It does not remove the member’s saved-generation card or their Community history.</p></div><button class="admin-btn ghost" id="refreshAIUGCStorageButton" type="button">Refresh</button></div>
         <div class="admin-result" id="aiUGCStorageStatus">Loading stored UGC models...</div>
-        <div class="admin-result" id="aiUGCExperienceSummary" aria-live="polite"></div>
         <div class="admin-action-review-list" id="aiUGCStorageList"></div>
       </div>
     </section>
@@ -2138,8 +2156,59 @@
     (function () {
       var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-admin-tab]"));
       var panels = Array.prototype.slice.call(document.querySelectorAll("[data-admin-workspace]"));
+      var experienceList = document.getElementById("experienceList");
+      var summary = document.getElementById("experienceSummary");
+      var refreshExperience = document.getElementById("refreshExperience");
+      var moreExperience = document.getElementById("moreExperience");
+      var responses = [];
+      function showResponses() {
+        var offset = experienceList.childElementCount;
+        responses.slice(offset, offset + 40).forEach(function (entry) {
+          var row = document.createElement("article");
+          row.className = "experience-row";
+          var member = document.createElement("strong");
+          member.textContent = entry.creatorName;
+          var scores = document.createElement("b");
+          var reaction = entry.feedback === "like" ? "Positive" : entry.feedback === "dislike" ? "Negative" : "";
+          scores.textContent = [entry.rating ? entry.rating + " / 5 ★" : "", reaction].filter(Boolean).join(" · ");
+          var details = document.createElement("span");
+          var mode = { text: "Text", image: "Image", multi: "Multi-view" }[entry.inputMode];
+          var date = entry.updatedAt || entry.createdAt;
+          details.textContent = [entry.assetType === "game" ? "Game Asset" : "UGC", mode,
+            date ? (entry.updatedAt ? "Updated " : "Generated ") + new Date(date).toLocaleString() : ""].filter(Boolean).join(" · ");
+          var ids = document.createElement("small");
+          ids.textContent = "Member " + entry.creatorId + " · Generation " + entry.id;
+          row.append(member, scores, details, ids);
+          experienceList.appendChild(row);
+        });
+        moreExperience.hidden = experienceList.childElementCount >= responses.length;
+      }
+      async function loadExperience() {
+        if (refreshExperience.disabled) return;
+        refreshExperience.disabled = true;
+        experienceList.replaceChildren();
+        moreExperience.hidden = true;
+        summary.textContent = "Loading feedback…";
+        try {
+          var response = await fetch("/admin/ai-ugc-experience", { credentials: "include", cache: "no-store" });
+          var data = await response.json();
+          if (!response.ok || !Array.isArray(data.responses)) throw new Error(data.error || "Could not load feedback.");
+          responses = data.responses;
+          var rated = responses.filter(function (item) { return item.rating > 0; });
+          var average = rated.length ? (rated.reduce(function (total, item) { return total + item.rating; }, 0) / rated.length).toFixed(1) + " / 5" : "No star ratings";
+          var positive = responses.filter(function (item) { return item.feedback === "like"; }).length;
+          var negative = responses.filter(function (item) { return item.feedback === "dislike"; }).length;
+          summary.textContent = responses.length ? responses.length + " total · " + average + " (" + rated.length + " rated) · " + positive + " positive · " + negative + " negative" : "No generation feedback yet.";
+          showResponses();
+        } catch (error) {
+          summary.textContent = error.message || "Could not load generation feedback.";
+        } finally { refreshExperience.disabled = false; }
+      }
+      moreExperience.addEventListener("click", showResponses);
+      refreshExperience.addEventListener("click", loadExperience);
       function selectWorkspace(name) {
-        var active = ["access", "live", "review", "storage", "maintenance", "developer"].includes(name) ? name : "access";
+        var active = ["access", "live", "review", "storage", "experience", "maintenance", "developer"].includes(name) ? name : "access";
+        if (active === "experience") loadExperience();
         panels.forEach(function (panel) { panel.hidden = panel.dataset.adminWorkspace !== active; });
         tabs.forEach(function (tab) { tab.setAttribute("aria-selected", String(tab.dataset.adminTab === active)); });
         try { history.replaceState(null, "", location.pathname + "#" + active); } catch (_error) {}
@@ -2355,11 +2424,6 @@
       function render(payload) {
         var assets = Array.isArray(payload.assets) ? payload.assets : [];
         status.textContent = assets.length + " saved generation" + (assets.length === 1 ? "" : "s") + " · " + formatBytes(payload.totalBytes) + " stored locally.";
-        var rated = assets.filter(function (asset) { return asset.rating > 0; });
-        var average = rated.length ? (rated.reduce(function (total, asset) { return total + asset.rating; }, 0) / rated.length).toFixed(1) + ' / 5' : 'No ratings yet';
-        var likes = assets.filter(function (asset) { return asset.feedback === 'like'; }).length;
-        var dislikes = assets.filter(function (asset) { return asset.feedback === 'dislike'; }).length;
-        document.getElementById('aiUGCExperienceSummary').textContent = 'AI generation experience · ' + average + ' (' + rated.length + ' ratings) · ' + likes + ' positive · ' + dislikes + ' negative';
         list.replaceChildren();
         if (!assets.length) { list.appendChild(makeText("p", "No saved AI UGC generations were found.")); return; }
         assets.forEach(function (asset) {
@@ -2378,12 +2442,6 @@
           var meta = makeText("div", (asset.isPublic ? "Listed in Community" : "Not listed in Community") + (asset.createdAt ? " · " + new Date(asset.createdAt).toLocaleDateString() : ""));
           meta.className = "admin-status-copy";
           info.append(title, creator, meta);
-          var experience = [asset.rating ? asset.rating + ' / 5 stars' : '', asset.feedback === 'like' ? 'Positive' : asset.feedback === 'dislike' ? 'Negative' : ''].filter(Boolean);
-          if (experience.length) {
-            var feedback = makeText('div', 'AI experience · ' + experience.join(' · '));
-            feedback.className = 'admin-status-copy';
-            info.appendChild(feedback);
-          }
           var action = document.createElement("button"); action.className = "admin-btn red"; action.type = "button";
           action.textContent = asset.modelBytes ? "Remove GLB" : "GLB removed"; action.disabled = !asset.modelBytes;
           action.onclick = async function () {

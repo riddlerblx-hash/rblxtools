@@ -977,17 +977,38 @@ function ensureAIUGCHistoryDirectory() {
 try { ensureAIUGCHistoryDirectory(); }
 catch (error) { console.error("[AI UGC HISTORY] Could not initialize persistent store:", error.message); }
 
+// One private experience response per member and task, independent of public votes.
+function recordUGCExperience(responses, userId, item, updatedAt = null) {
+  const feedback = ["like", "dislike"].includes(item?.feedback) ? item.feedback : "";
+  const rating = Math.max(0, Math.min(5, Number.parseInt(item?.rating, 10) || 0));
+  if (!item?.id || (!rating && !feedback)) return;
+  const key = JSON.stringify([String(userId), String(item.id)]);
+  if (!updatedAt && responses[key]) return;
+  responses[key] = {
+    id: String(item.id), creatorId: String(userId),
+    creatorName: cleanText(item.creatorName || "RBLXTools member", 80),
+    assetType: item.assetType === "game" ? "game" : "ugc",
+    inputMode: item.taskType === "multi" ? "multi" : item.inputMode === "image" ? "image" : "text",
+    createdAt: item.createdAt || null, updatedAt, feedback, rating
+  };
+}
+
 function readPersistentAIUGCHistory() {
   try {
     ensureAIUGCHistoryDirectory();
     if (!fs.existsSync(AI_UGC_HISTORY_PATH)) return { users: {} };
     const payload = JSON.parse(fs.readFileSync(AI_UGC_HISTORY_PATH, "utf8"));
     const users = payload && typeof payload.users === "object" && payload.users ? payload.users : {};
+    const experiences = payload.experiences || {};
     Object.keys(users).forEach((userId) => {
+      // Capture older ratings before history limits or deletion remove the model.
+      for (const item of Array.isArray(users[userId]) ? users[userId] : []) {
+        recordUGCExperience(experiences, userId, item);
+      }
       archiveAIUGCCommunityAssets(userId, users[userId]);
       users[userId] = pruneAIUGCHistory(users[userId]);
     });
-    return { users };
+    return { users, experiences };
   } catch (error) {
     console.error("[AI UGC HISTORY] Could not read local backup:", error.message);
     return { users: {} };
@@ -1025,6 +1046,9 @@ function updatePersistentAIUGCHistory(userId, taskId, updates) {
   const previous = Array.isArray(payload.users[key]) ? payload.users[key] : [];
   payload.users[key] = previous.map((item) => String(item?.id) === String(taskId) ? { ...item, ...updates } : item);
   const updatedItem = payload.users[key].find((item) => String(item?.id) === String(taskId));
+  if (updatedItem && (updates.feedback || updates.rating)) {
+    recordUGCExperience(payload.experiences, userId, updatedItem, new Date().toISOString());
+  }
   archiveAIUGCCommunityAsset(userId, updatedItem);
   writePersistentAIUGCHistory(payload);
 }
@@ -9990,6 +10014,21 @@ app.delete("/api/ugc/community/:taskId", async (req, res) => {
 // Community moderation only changes the public gallery. The creator's saved
 // generation and its archived GLB remain untouched unless an admin explicitly
 // runs the separate storage-cleanup action below.
+app.get("/admin/ai-ugc-experience", async (req, res) => {
+  try {
+    await requireAdminUser(req);
+    const { experiences } = readPersistentAIUGCHistory();
+    if (!experiences) throw new Error("Could not read generation feedback.");
+    const responses = Object.values(experiences);
+    const timestamp = (entry) => Date.parse(entry.updatedAt || entry.createdAt) || 0;
+    responses.sort((a, b) => timestamp(b) - timestamp(a));
+    res.set("Cache-Control", "private, no-store");
+    return res.json({ ok: true, responses });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.message || "Could not load generation feedback." });
+  }
+});
+
 app.get("/admin/ai-ugc-storage", async (req, res) => {
   try {
     await requireAdminUser(req);
@@ -10008,8 +10047,6 @@ app.get("/admin/ai-ugc-storage", async (req, res) => {
           title: cleanText(item?.title || "Untitled UGC", 90),
           createdAt: item?.createdAt || null,
           modelBytes,
-          feedback: ["like", "dislike"].includes(item?.feedback) ? item.feedback : "",
-          rating: Math.max(0, Math.min(5, Number(item?.rating) || 0)),
           isPublic: Boolean(community.assets?.[taskId]),
           coverUrl: `/admin/ai-ugc-storage/${encodeURIComponent(creatorId)}/${encodeURIComponent(taskId)}/cover`,
         };

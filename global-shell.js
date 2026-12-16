@@ -2,6 +2,23 @@
   if (window.__rblxShellReady) return;
   window.__rblxShellReady = true;
 
+  // Use the same reaction states for server-rendered and dynamically inserted buttons.
+  var reactionStyle = document.createElement("style");
+  var likeControls = '[data-ugc-feedback="like"],[data-feedback="like"],[data-member-reaction="like"],[data-vote="like"],[data-ugc-vote="like"],[data-community-comment-vote="like"],[data-comment-reaction="heart"],[data-community-like],[data-community-card-like],[data-asset-card-like],[data-chat-action="heart"],[data-community-comment-action="heart"]';
+  var dislikeControls = '[data-ugc-feedback="dislike"],[data-feedback="dislike"],[data-member-reaction="dislike"],[data-vote="dislike"],[data-ugc-vote="dislike"],[data-community-comment-vote="dislike"],[data-comment-reaction="x"]';
+  var reactionControl = 'button:is(' + likeControls + ',' + dislikeControls + ')';
+  reactionStyle.textContent = [
+    '@layer rblxReactions {',
+    'button:is(' + likeControls + '){--reaction-rgb:255,97,179}',
+    'button:is(' + dislikeControls + '){--reaction-rgb:255,65,74}',
+    reactionControl + ':is(.is-active,[aria-pressed="true"]){background:rgba(160,184,215,.14)!important;color:inherit!important;box-shadow:inset 0 0 0 1px currentColor!important;border-color:transparent!important}',
+    '@media (hover:hover) {',
+    reactionControl + ':enabled:hover{background:rgba(var(--reaction-rgb),.19)!important;color:rgb(var(--reaction-rgb))!important;border-color:transparent!important;box-shadow:inset 0 0 0 1px rgba(var(--reaction-rgb),.56)!important}',
+    reactionControl + ':enabled:hover :is(span,b,svg){color:inherit!important}',
+    '}}'
+  ].join('\n');
+  document.head.appendChild(reactionStyle);
+
   var API_BASE = window.location.origin;
   var BRAND_LOGO_URL = "/assets/rblxtools-logo.png";
   var THEME_LOGO_URLS = {
