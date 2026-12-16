@@ -246,23 +246,55 @@
     }
     @media(max-width:760px){.ugc-layout.is-configuring{grid-template-columns:1fr}.ugc-community-showcase{grid-column:1;min-height:520px;height:auto}.ugc-community-viewport{height:430px}.ugc-library{left:0;width:min(286px,calc(100vw - 42px));top:0;height:100vh!important;border-radius:0 18px 18px 0!important}.ugc-history-toggle{left:0;top:50%;transform:translateY(-50%)}.ugc-history-toggle.is-open{left:calc(min(286px,calc(100vw - 42px)) - 20px)}.ugc-history-open .ugc-studio{padding-left:10px}.ugc-studio-hero{margin-top:0}body.rblx-ugc-studio-page.ugc-history-open .rblx-shell-renewal-notice{left:0}}
     @media(max-width:720px){ .ugc-result.is-loading .ugc-preview-wrap{inset:0;width:100%;height:100%;} .ugc-result.is-loading .ugc-hologram-loader::before{width:172px;height:172px;} .ugc-result.is-loading .ugc-hologram-loader span{margin-top:262px;font-size:11px;} .ugc-result.is-loading .ugc-hologram-loader small{margin-top:296px;font-size:10px;} }
-    #ugcRatesButton, #ugcRates button { background:#27232d; color:#fff; border:1px solid #554557; padding:9px 12px; border-radius:10px; cursor:pointer; font-size:12px;font-weight:600; white-space:nowrap }
-    #ugcRatesButton:hover, #ugcRates button:hover { border-color:var(--ugc-pink,#fa90d7) }
-    #ugcRates { position:fixed; inset:0; margin:auto; width:min(440px,92vw); box-sizing:border-box; max-height:88dvh; overflow:auto; padding:22px; border-radius:20px; border:1px solid #48404c; background:#17151c; color:#fff; font-size:14px; line-height:1.5; box-shadow:0 24px 80px #0009 }
-    #ugcRates::backdrop { background:#08070acc; backdrop-filter:blur(5px) }
-    #ugcRates h2 { font-size:20px; margin:0 }
-    #ugcRates p { color:#cbc6d2; margin:12px 0 }
-    #ugcRates table { width:100%; border-collapse:collapse; text-align:left; font-size:13px }
-    #ugcRates :is(th,td) { padding:8px 0; border-bottom:1px solid #37323c }
-    #ugcRates :is(th,td):last-child { text-align:right; white-space:nowrap }
-    #ugcRates th { color:#f7a6dc }
-    #ugcRates #ugcQuote { padding:13px; background:#28252e; border-radius:12px; margin-bottom:0; color:#fff }
-    #ugcQuote b { display:block; color:#c5fc88; margin-top:5px }
+    #ugcRates, #ugcRatesButton {
+      --rate-primary:var(--ugc-lime);
+      --rate-secondary:var(--ugc-pink);
+      --rate-highlight:color-mix(in srgb,var(--rate-primary) 68%,white);
+      --rate-label:color-mix(in srgb,var(--rate-secondary) 70%,white);
+      --rate-line:color-mix(in srgb,var(--rate-secondary) 21%,transparent);
+    }
+    html[data-rblx-theme="original"] :is(#ugcRates,#ugcRatesButton) {
+      --rate-primary:#ff454f; --rate-secondary:#65b9ff;
+    }
+    #ugcRatesButton, #ugcRates button {
+      background:color-mix(in srgb,var(--rate-secondary) 11%,var(--ugc-panel));
+      color:var(--rate-label); border:1px solid color-mix(in srgb,var(--rate-secondary) 45%,transparent);
+      padding:9px 12px; border-radius:10px; cursor:pointer; font:inherit;
+      font-size:12px; font-weight:750; white-space:nowrap;
+    }
+    #ugcRatesButton:hover, #ugcRates button:hover {
+      background:color-mix(in srgb,var(--rate-secondary) 21%,var(--ugc-panel)); border-color:var(--rate-secondary);
+    }
+    #ugcRatesButton:focus-visible, #ugcRates button:focus-visible { outline:2px solid var(--rate-label); outline-offset:3px }
+    #ugcRates {
+      position:fixed; inset:0; margin:auto; width:min(460px,94vw); max-height:90dvh;
+      box-sizing:border-box; overflow:auto; padding:clamp(16px,4vw,24px); border-radius:20px;
+      border:1px solid var(--rate-line); color:white; font-size:14px; line-height:1.5;
+      background:linear-gradient(90deg,var(--rate-primary),var(--rate-secondary)) top/100% 4px no-repeat,
+        radial-gradient(ellipse at top left,color-mix(in srgb,var(--rate-primary) 12%,transparent),transparent 48%),
+        linear-gradient(145deg,var(--ugc-panel),var(--ugc-ink));
+      box-shadow:0 22px 76px #0009,0 0 48px color-mix(in srgb,var(--rate-secondary) 12%,transparent);
+    }
+    #ugcRates::backdrop { background:color-mix(in srgb,var(--ugc-ink) 78%,transparent); backdrop-filter:blur(6px) }
+    #ugcRates h2 { font-size:20px; margin:0; letter-spacing:-.025em }
+    #ugcRates h2 span { color:var(--rate-highlight) }
+    #ugcRates p, #ugcQuoteParts { color:color-mix(in srgb,white 78%,var(--ugc-panel)); font-size:13px }
+    #ugcRates p { margin:12px 0 }
+    #ugcRates table { width:100%; border-spacing:0; text-align:left; font-size:13px; background:color-mix(in srgb,var(--ugc-ink) 68%,transparent); border:1px solid var(--rate-line); border-radius:12px; overflow:hidden }
+    #ugcRates :is(th,td) { padding:9px 12px }
+    #ugcRates td { border-top:1px solid var(--rate-line) }
+    #ugcRates :is(th,td):last-child { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; font-weight:750; color:var(--rate-label) }
+    #ugcRates th { color:var(--rate-label); background:color-mix(in srgb,var(--rate-secondary) 12%,transparent) }
+    #ugcQuote {
+      padding:13px 15px; border-radius:12px; border:1px solid color-mix(in srgb,var(--rate-primary) 42%,transparent);
+      background:linear-gradient(110deg,color-mix(in srgb,var(--rate-primary) 12%,var(--ugc-ink)),var(--ugc-ink));
+    }
+    #ugcQuoteTotal { display:block; color:var(--rate-highlight); font-size:16px; margin-top:4px; font-variant-numeric:tabular-nums }
   </style>
 </head>
 <body class="rblx-shell-page rblx-ugc-studio-page ugc-history-open">
   <dialog id="ugcRates" aria-labelledby="ugcRatesTitle">
-    <div class="ugc-control-head"><h2 id="ugcRatesTitle">RBLXTools API costs</h2><form method="dialog"><button autofocus>Close</button></form></div>
+    <div class="ugc-control-head"><h2 id="ugcRatesTitle"><span>RBLXTools</span> API costs</h2><form method="dialog"><button autofocus>Close</button></form></div>
     <p>Base rates per model, before membership discounts.</p>
     <table>
       <thead><tr><th>API call</th><th>AI tokens</th></tr></thead>
