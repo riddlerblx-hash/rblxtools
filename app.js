@@ -10144,11 +10144,27 @@ app.get("/api/ugc/community/:taskId/model", async (req, res) => {
     const taskId = cleanMeshyTaskId(req.params.taskId);
     const item = findPublicAIUGCItem(taskId);
     if (!item) return res.status(404).json({ error: "This community model is not available." });
+    const previewBuffer = readValidStoredAIUGCPreview(item.creatorId, taskId) || await prepareCommunityAIUGCPreview(item, taskId);
+    if (item.allowPublicDownloads && !item.forSale) {
+      tryGetAuthenticatedUser(req).then((user) => trackDailyQuest(user, "ugc_preview", taskId))
+        .catch((error) => console.warn("Could not track community preview:", error.message));
+    }
+    res.setHeader("Content-Type", "model/gltf-binary"); res.setHeader("Cache-Control", "private, max-age=300");
+    return res.send(previewBuffer);
+  } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not load the community preview." }); }
+});
+
+const pendingCommunityAIUGCPreviews = new Map();
+
+function prepareCommunityAIUGCPreview(item, taskId) {
+  const previewPath = getStoredAIUGCPreviewPath(item.creatorId, taskId);
+  if (pendingCommunityAIUGCPreviews.has(previewPath)) return pendingCommunityAIUGCPreviews.get(previewPath);
+  const preparation = (async () => {
     let modelBuffer = readValidStoredAIUGCModel(item.creatorId, taskId);
     if (!modelBuffer) {
       const taskType = item.taskType === "multi" ? "multi" : item.inputMode === "image" ? "image" : "text";
       const task = await requestMeshy(getUGCTaskPath(taskType) + encodeURIComponent(taskId));
-      if (task.status !== "SUCCEEDED" || !task.model_urls?.glb) return res.status(409).json({ error: "The community preview is not available yet." });
+      if (task.status !== "SUCCEEDED" || !task.model_urls?.glb) throw Object.assign(new Error("The community preview is not available yet."), { statusCode: 409 });
       await storeAIUGCModel(item.creatorId, taskId, task.model_urls.glb);
       modelBuffer = readValidStoredAIUGCModel(item.creatorId, taskId);
     }
@@ -10156,11 +10172,13 @@ app.get("/api/ugc/community/:taskId/model", async (req, res) => {
     const maxTriangles = item.assetType === "game" ? 15000 : 4000;
     const prepared = await prepareRobloxGLBDownload(modelBuffer, maxTriangles, item.assetType === "game" ? 4096 : 1024);
     assertGLBBinary(prepared.buffer);
-    if (item.allowPublicDownloads && !item.forSale) trackDailyQuest(await tryGetAuthenticatedUser(req), "ugc_preview", taskId);
-    res.setHeader("Content-Type", "model/gltf-binary"); res.setHeader("Cache-Control", "private, max-age=300");
-    return res.send(prepared.buffer);
-  } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not load the community preview." }); }
-});
+    ensureAIUGCModelDirectory();
+    fs.writeFileSync(previewPath, prepared.buffer);
+    return prepared.buffer;
+  })().finally(() => pendingCommunityAIUGCPreviews.delete(previewPath));
+  pendingCommunityAIUGCPreviews.set(previewPath, preparation);
+  return preparation;
+}
 
 app.get("/api/ugc/community/:taskId/download", async (req, res) => {
   try {
