@@ -954,9 +954,26 @@ async function saveAIThumbnailHistory(userId, payload) {
   return item;
 }
 
+function isSavedUGC(item) {
+  return Boolean(item.storedGlb || !item.status || item.status === "SUCCEEDED");
+}
+
 function pruneAIUGCHistory(items) {
-  return (Array.isArray(items) ? items : []).filter((item) => item?.id)
-    .sort((left, right) => Date.parse(String(right.createdAt || 0)) - Date.parse(String(left.createdAt || 0))).slice(0, 18);
+  const unique = new Map();
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item?.id || ["FAILED", "CANCELED", "CANCELLED"].includes(item.status)) continue;
+    const old = unique.get(String(item.id));
+    if (!old || (!isSavedUGC(old) && isSavedUGC(item))) unique.set(String(item.id), item);
+  }
+  let saved = 0;
+  let pending = 0;
+  return [...unique.values()]
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+    .filter((item) => isSavedUGC(item) ? ++saved <= 18 : ++pending <= 18);
+}
+
+function visibleUGCHistory(items, limit) {
+  return pruneAIUGCHistory(items).filter((item) => isSavedUGC(item) && !(item.hiddenThrough >= limit)).slice(0, limit);
 }
 
 function ensureAIUGCHistoryDirectory() {
@@ -1008,7 +1025,7 @@ function readPersistentAIUGCHistory() {
       archiveAIUGCCommunityAssets(userId, users[userId]);
       users[userId] = pruneAIUGCHistory(users[userId]);
     });
-    return { users, experiences };
+    return { users, experiences, removed: payload.removed || {} };
   } catch (error) {
     console.error("[AI UGC HISTORY] Could not read local backup:", error.message);
     return { users: {} };
@@ -1027,15 +1044,21 @@ function getPersistentAIUGCHistory(userId) {
 }
 
 function savePersistentAIUGCHistory(userId, item) {
-  archiveAIUGCCommunityAsset(userId, item);
   const payload = readPersistentAIUGCHistory();
+  // A late poll, details save or feedback request must not restore a deleted model.
+  if (payload.removed?.[JSON.stringify([String(userId), String(item.id)])]) {
+    throw Object.assign(new Error("This generation was removed from saved history."), { statusCode: 410 });
+  }
   const key = String(userId);
   const previous = Array.isArray(payload.users[key]) ? payload.users[key] : [];
   const existing = previous.find((entry) => String(entry?.id) === String(item.id));
   if (existing) {
+    item.createdAt = existing.createdAt || item.createdAt;
+    item.hiddenThrough = existing.hiddenThrough;
     item.feedback = existing.feedback || "";
     item.rating = Number(existing.rating || 0);
   }
+  archiveAIUGCCommunityAsset(userId, item);
   payload.users[key] = pruneAIUGCHistory([item, ...previous.filter((entry) => String(entry?.id) !== String(item.id))]);
   writePersistentAIUGCHistory(payload);
 }
@@ -1164,7 +1187,18 @@ function deletePersistentAIUGCHistory(userId, taskId, options = {}) {
   const payload = readPersistentAIUGCHistory();
   const key = String(userId);
   const previous = Array.isArray(payload.users[key]) ? payload.users[key] : [];
-  payload.users[key] = previous.filter((item) => String(item?.id) !== String(taskId));
+  if (!previous.some((item) => String(item.id) === String(taskId))) return;
+  payload.removed[JSON.stringify([key, String(taskId)])] = true;
+  // A deletion opens a slot instead of pulling an older overflow model into it.
+  // Retain those older models for members who later increase their capacity.
+  const limit = options.historyLimit || 18;
+  const visible = visibleUGCHistory(previous, limit);
+  if (visible.some((item) => item.id === taskId)) {
+    for (const item of previous) {
+      if (isSavedUGC(item) && !visible.includes(item)) item.hiddenThrough = Math.max(item.hiddenThrough || 0, limit);
+    }
+  }
+  payload.users[key] = previous.filter((item) => String(item.id) !== String(taskId));
   writePersistentAIUGCHistory(payload);
   if (!options.keepStoredModel) {
     try { fs.rmSync(getStoredAIUGCModelPath(userId, taskId), { force: true }); } catch (_error) {}
@@ -2637,7 +2671,8 @@ function getAIThumbnailHistoryLimit(membership) {
 }
 
 function getAIUGCHistoryLimit(membership) {
-  return String(membership?.plan || "").toLowerCase() === "pro" ? 18 : membership?.premiumActive ? 8 : 3;
+  if (!membership?.premiumActive) return 3;
+  return String(membership.plan || "").toLowerCase() === "pro" ? 18 : 8;
 }
 
 function getAITokenGenerationCost(cost, membership) {
@@ -9059,7 +9094,9 @@ app.post("/ai/ugc/preview", async (req, res) => {
     const aiTokens = await debitAITokens(user.id, tokenCost, { sourceType: "ai_ugc_preview", sourceId: taskId, title: "AI UGC Studio generation", note: `${assetType} ${taskType} generation` });
     tokensDebited = true;
     ugcGenerationCharges.set(taskId, { userId: user.id, assetType, inputMode, taskType, prompt, targetPolycount, withTexture, enablePbr, textureResolution, tokenCost, textureTokenCost: withTexture && inputMode === "text" ? getAITokenGenerationCost(getUGCTextureTokenCost(textureResolution), membership) : 0, expiresAt: Date.now() + UGC_SOURCE_IMAGE_TTL_MS });
-    persistPendingAIUGCGeneration(user, { taskId, assetType, inputMode, taskType, prompt, targetPolycount, withTexture });
+    if (inputMode !== "text" || !withTexture) {
+      persistPendingAIUGCGeneration(user, { taskId, assetType, inputMode, taskType, prompt, targetPolycount, withTexture });
+    }
     return res.json({ ok: true, taskId, taskType, assetType, targetPolycount, textureResolution, withTexture, tokenCost, aiTokens, historyLimit: getAIUGCHistoryLimit(membership), isPro });
   } catch (error) {
     if (user && tokensDebited) await restoreAITokens(user.id, tokenCost).catch(() => null);
@@ -9184,7 +9221,8 @@ app.get("/ai/ugc/tasks/:taskId", async (req, res) => {
       // A textured text workflow has an intermediate preview. Save only its
       // follow-up refinement, but save every completed final task server-side.
       const isTexturePreview = Boolean(charge?.withTexture && charge?.inputMode === "text" && !charge?.isRefine);
-      if (!isTexturePreview) {
+      if (!isTexturePreview && existing && (!charge || charge.userId === user.id)) {
+        const membership = await resolveMembershipSnapshot(user);
         let storedGlb = Boolean(readStoredAIUGCModel(user.id, taskId));
         if (!storedGlb && task.model_urls?.glb) storedGlb = await storeAIUGCModel(user.id, taskId, task.model_urls.glb);
         if (!storedGlb) throw new Error("Could not archive the completed GLB.");
@@ -9226,8 +9264,12 @@ app.get("/ai/ugc/history", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req);
     const historyLimit = getAIUGCHistoryLimit(await resolveMembershipSnapshot(user));
-    const items = await refreshPersistentAIUGCHistory(user.id);
-    return res.json({ ok: true, items: items.slice(0, historyLimit), historyLimit });
+    const items = req.query.savedOnly === "1"
+      ? getPersistentAIUGCHistory(user.id)
+      : await refreshPersistentAIUGCHistory(user.id);
+    res.set("Cache-Control", "private, no-store");
+    const pending = items.some((item) => !isSavedUGC(item) && Date.now() - Date.parse(item.createdAt) < 3600000);
+    return res.json({ ok: true, items: visibleUGCHistory(items, historyLimit), historyLimit, pending });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not load UGC history." });
   }
@@ -9326,7 +9368,8 @@ app.post("/ai/ugc/history", async (req, res) => {
       salePriceCents,
       creatorSharePercent: 90,
       platformSharePercent: 10,
-      createdAt: new Date().toISOString(),
+      status: "SUCCEEDED",
+      createdAt: existingItem?.createdAt || new Date().toISOString(),
     };
     // Capture the provider's 2D thumbnail while its signed URL is fresh. This
     // gives saved-generation cards a permanent local cover instead of relying
@@ -9334,7 +9377,7 @@ app.post("/ai/ugc/history", async (req, res) => {
     const cover = await fetchAIUGCCover(item.thumbnailUrl);
     if (cover) storeAIUGCCover(user.id, taskId, cover.buffer);
     savePersistentAIUGCHistory(user.id, item);
-    const historyLimit = getAIUGCHistoryLimit(await resolveMembershipSnapshot(user));
+    const historyLimit = getAIUGCHistoryLimit(membership);
     return res.json({ ok: true, item, historyLimit });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not save UGC history." });
@@ -9349,7 +9392,8 @@ app.delete("/ai/ugc/history/:taskId", async (req, res) => {
     // A personal-history delete must never remove a published Community AI Asset.
     // Archive its complete record first, then remove only the owner's history entry.
     archiveAIUGCCommunityAsset(user.id, item);
-    deletePersistentAIUGCHistory(user.id, taskId, { keepStoredModel: true });
+    const historyLimit = getAIUGCHistoryLimit(await resolveMembershipSnapshot(user));
+    deletePersistentAIUGCHistory(user.id, taskId, { keepStoredModel: true, historyLimit });
     return res.json({ ok: true, taskId });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not delete this saved generation." });
@@ -12659,37 +12703,9 @@ app.post("/auth/create-portal-session", async (req, res) => {
   }
 });
 
-app.get("/auth/pro-sale-status", async (_req, res) => {
-  const code = "LETSGOPRO";
-  const unavailable = { ok: true, active: false, code, remaining: 0, maxRedemptions: 0, timesRedeemed: 0, percentOff: 0, amountOff: 0 };
-  try {
-    assertStripeCheckoutConfigured();
-    const matches = await stripeClient.promotionCodes.list({ code, active: true, limit: 1, expand: ["data.coupon"] });
-    const listed = matches?.data?.[0];
-    if (!listed || normalizeCouponCode(listed.code) !== code) return res.json(unavailable);
-    const promotionCode = await stripeClient.promotionCodes.retrieve(listed.id, { expand: ["coupon", "promotion.coupon"] });
-    const couponReference = promotionCode?.promotion?.coupon || promotionCode?.coupon || null;
-    const coupon = typeof couponReference === "string" ? await stripeClient.coupons.retrieve(couponReference) : couponReference || {};
-    const maxRedemptions = Number.isFinite(promotionCode?.max_redemptions)
-      ? Number(promotionCode.max_redemptions)
-      : Number.isFinite(coupon?.max_redemptions) ? Number(coupon.max_redemptions) : 0;
-    const timesRedeemed = Math.max(0, Number(promotionCode?.times_redeemed || 0));
-    const expiresAt = Number(promotionCode?.expires_at || coupon?.redeem_by || 0) * 1000;
-    const active = Boolean(promotionCode?.active && coupon?.valid !== false && (!expiresAt || expiresAt > Date.now()) && (!maxRedemptions || timesRedeemed < maxRedemptions));
-    return res.json({
-      ok: true,
-      active,
-      code,
-      remaining: maxRedemptions ? Math.max(0, maxRedemptions - timesRedeemed) : 0,
-      maxRedemptions,
-      timesRedeemed,
-      percentOff: Number(coupon?.percent_off || 0),
-      amountOff: Math.max(0, Number(coupon?.amount_off || coupon?.currency_options?.usd?.amount_off || 0)),
-    });
-  } catch (error) {
-    console.warn("GET /auth/pro-sale-status failed:", error.message);
-    return res.json(unavailable);
-  }
+// Older clients still request this endpoint.
+app.get("/auth/pro-sale-status", (_req, res) => {
+  res.json({ ok: true, active: false, remaining: 0 });
 });
 
 app.get("/auth/billing-details", async (req, res) => {

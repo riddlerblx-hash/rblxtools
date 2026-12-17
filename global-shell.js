@@ -19,6 +19,17 @@
   ].join('\n');
   document.head.appendChild(reactionStyle);
 
+  // Keep the streak actions distinct even under member theme overrides.
+  var streakActions = document.createElement("style");
+  streakActions.textContent = [
+    '@layer streakActions {',
+    '#rblxDailyStreakRestore { background:#147345!important; border-color:#48d98a!important; color:white!important }',
+    '#rblxDailyStreakRestart { background:#af293b!important; border-color:#ff7888!important; color:white!important }',
+    ':is(#rblxDailyStreakRestore,#rblxDailyStreakRestart):enabled:hover { filter:brightness(1.1) }',
+    '}'
+  ].join('\n');
+  document.head.appendChild(streakActions);
+
   var API_BASE = window.location.origin;
   var BRAND_LOGO_URL = "/assets/rblxtools-logo.png";
   var THEME_LOGO_URLS = {
@@ -781,7 +792,6 @@
     // Keep renewal inside the first-party RBLXTools checkout. That page owns
     // the embedded Stripe step and preserves the selected plan and promotion.
     var params = new URLSearchParams({ item: plan, billing: "month", renew: "1" });
-    if (plan === "pro") params.set("promo", "LETSGOPRO");
     window.location.assign("./checkout?" + params.toString());
   }
 
@@ -2548,7 +2558,7 @@
               "</div>" +
               '<div class="rblx-shell-nav-scroll" id="rblxShellNavScroll">' + buildNavMarkup() + '<button class="rblx-shell-nav-scroll-cue" id="rblxShellNavScrollCue" type="button" hidden><span>Scroll down for more</span><b aria-hidden="true">↓</b></button></div>' +
               '<div class="rblx-shell-left-foot">' +
-                '<div class="rblx-shell-plan-rotator" id="rblxShellPlanRotator"><a class="rblx-shell-mini-banner rblx-shell-mini-banner-pro" data-rblx-plan-slide="pro" href="./subscriptions"><strong>Pro Plan</strong><span data-rblx-pro-sale-price><s>$5.00</s> $2.50 / month</span><i class="rblx-shell-plan-timer"><b></b></i></a><a class="rblx-shell-mini-banner rblx-shell-mini-banner-plus" data-rblx-plan-slide="plus" href="./subscriptions"><strong>Plus Plan</strong><span>$1.00 / month</span><i class="rblx-shell-plan-timer"><b></b></i></a></div>' +
+                '<div class="rblx-shell-plan-rotator" id="rblxShellPlanRotator"><a class="rblx-shell-mini-banner rblx-shell-mini-banner-pro" data-rblx-plan-slide="pro" href="./subscriptions"><strong>Pro Plan</strong><span>$5.00 / month</span><i class="rblx-shell-plan-timer"><b></b></i></a><a class="rblx-shell-mini-banner rblx-shell-mini-banner-plus" data-rblx-plan-slide="plus" href="./subscriptions"><strong>Plus Plan</strong><span>$1.00 / month</span><i class="rblx-shell-plan-timer"><b></b></i></a></div>' +
                 '<div class="rblx-shell-socials">' +
                   '<a href="https://x.com/Reese28575571" target="_blank" rel="noreferrer" aria-label="X">' + getSocialIcon("x") + '</a>' +
                   '<a href="https://www.youtube.com/@OfficialRBLXTools" target="_blank" rel="noreferrer" aria-label="YouTube">' + getSocialIcon("youtube") + '</a>' +
@@ -7001,57 +7011,28 @@
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  var proSaleStatus = { active: true, code: "LETSGOPRO", remaining: 6, maxRedemptions: 6 };
-
-  function applyProSaleStatus() {
-    var remaining = Math.max(0, Number(proSaleStatus.remaining || 0));
-    var maximum = Math.max(0, Number(proSaleStatus.maxRedemptions || 0));
-    var copy = proSaleStatus.active ? proSaleStatus.code + " · " + remaining + "/" + (maximum || 6) + " left" : "Pro sale ended";
-    Array.prototype.slice.call(document.querySelectorAll("[data-rblx-pro-sale]")).forEach(function (element) {
-      element.textContent = copy;
-      element.hidden = !proSaleStatus.active;
-    });
-    Array.prototype.slice.call(document.querySelectorAll("[data-rblx-pro-sale-price]")).forEach(function (element) {
-      element.innerHTML = proSaleStatus.active ? "<s>$5.00</s> <b>$2.50</b> / month" : "$5.00 / month";
-    });
-  }
-
-  function initProSalePolling() {
-    if (shellState.proSalePollingBound) return;
-    shellState.proSalePollingBound = true;
-    var refresh = function () {
-      fetch(API_BASE + "/auth/pro-sale-status", { credentials: "include" }).then(function (response) { return response.ok ? response.json() : null; }).then(function (payload) {
-        if (!payload) return;
-        proSaleStatus = payload;
-        applyProSaleStatus();
-      }).catch(function () {});
-    };
-    refresh();
-    window.setInterval(refresh, 30000);
-  }
-
   function buildMembershipPromoMarkup(plan, actionLabel, showBoxAd) {
     var isPro = plan === "pro";
     var floatingMark = isPro ? "&#128736;" : "+";
     var config = isPro ? {
-      price: '<s>$5.00</s> <b>$2.50</b>',
+      price: "$5.00",
       subtitle: "Monthly membership",
       title: "Pro",
       action: actionLabel || "Try Now",
       generalPerks: ["Includes All Plus Benefits", "Discord Bot Access <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Connect the RBLXTools Discord bot to your server and use the Pro bot features included with your membership.\" aria-label=\"More information about Discord Bot Access\" tabindex=\"0\">!</span>", "Bulk Downloads (5-10) <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Download or process up to 10 supported IDs together in one batch, depending on the tool.\" aria-label=\"More information about Pro bulk downloads\" tabindex=\"0\">!</span>", "Custom Chat Tag", "2× XP Multiplier <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Earn double the usual XP from eligible RBLXTools activity, including AI generations, tool use, and purchases.\" aria-label=\"More information about the Pro XP multiplier\" tabindex=\"0\">!</span>", "2× Daily Reward Multiplier <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Your daily streak rewards earn double XP, RBLX Points, and AI Tokens.\" aria-label=\"More information about the Pro daily reward multiplier\" tabindex=\"0\">!</span>"],
-      aiPerks: ["200 AI Credits Every Month", "30 Savable Thumbnail Generations (+27)", "18 Savable AI UGC Slots (+15)", "6 AI Thumbnail References <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Add up to six images as visual references when creating an AI thumbnail, giving the generator more direction.\" aria-label=\"More information about thumbnail references\" tabindex=\"0\">!</span>", "All Thumbnail Aspect Ratios", "4K AI Thumbnail Quality", "4K High-Quality AI UGC Textures", "UGC AI PBR Texture Enhancements <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Adds material-style texture details such as surface depth, shine, and roughness to supported AI UGC texture work.\" aria-label=\"More information about PBR texture enhancements\" tabindex=\"0\">!</span>", "20% Off Your AI Generations"]
+      aiPerks: ["200 AI Credits Every Month", "30 Savable Thumbnail Generations (+27)", "18 Savable AI UGC Slots (+15)", "6 AI Thumbnail References <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Add up to six images as visual references when creating an AI thumbnail, giving the generator more direction.\" aria-label=\"More information about thumbnail references\" tabindex=\"0\">!</span>", "All Thumbnail Aspect Ratios", "4K AI Thumbnail Quality", "8K Source Textures in UGC AI (Game Assets)", "UGC AI PBR Texture Enhancements <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Adds material-style texture details such as surface depth, shine, and roughness to supported AI UGC texture work.\" aria-label=\"More information about PBR texture enhancements\" tabindex=\"0\">!</span>", "20% Off Your AI Generations"]
     } : {
       price: "$1.00",
       subtitle: "Monthly membership",
       title: "Plus",
       action: actionLabel || "Try Now",
       generalPerks: ["Chat Tag Cosmetic", "Animation Tool", "Custom affiliate code <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Create your own code to share RBLXTools and receive credit for eligible purchases made through it.\" aria-label=\"More information about custom affiliate codes\" tabindex=\"0\">!</span>", "Bulk Downloads (1-5) <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"A batch of up to 5 downloads counts as one tool use.\" aria-label=\"More information about bulk downloads\" tabindex=\"0\">!</span>", "1.5× XP Multiplier <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Earn 1.5 times the usual XP from eligible RBLXTools activity, including AI generations, tool use, and purchases.\" aria-label=\"More information about the Plus XP multiplier\" tabindex=\"0\">!</span>", "1.5× Daily Reward Multiplier <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Your daily streak rewards earn 1.5 times the normal XP, RBLX Points, and AI Tokens.\" aria-label=\"More information about the Plus daily reward multiplier\" tabindex=\"0\">!</span>"],
-      aiPerks: ["30 Tokens Every Month", "10 Savable Thumbnail Generations", "8 Savable AI UGC Slots (+5)", "1440p AI Thumbnail Quality", "10% Off Your AI Generations"]
+      aiPerks: ["30 Tokens Every Month", "10 Savable Thumbnail Generations", "8 Savable AI UGC Slots (+5)", "4K Textures in UGC AI (Game Assets)", "1440p AI Thumbnail Quality", "10% Off Your AI Generations"]
     };
     return [
       '<div class="rblx-membership-promo-floaters ' + (isPro ? 'is-pro' : 'is-plus') + '" aria-hidden="true"><span>' + floatingMark + '</span><span>' + floatingMark + '</span><span>' + floatingMark + '</span><span>' + floatingMark + '</span><span>' + floatingMark + '</span><span>' + floatingMark + '</span></div>',
       '<h3 class="rblx-membership-promo-title">' + config.title + '</h3>',
-      '<div class="rblx-membership-promo-price-box"><span class="rblx-membership-promo-price"' + (isPro ? ' data-rblx-pro-sale-price' : '') + '>' + config.price + '</span><small>' + config.subtitle + '</small></div>',
+      '<div class="rblx-membership-promo-price-box"><span class="rblx-membership-promo-price">' + config.price + '</span><small>' + config.subtitle + '</small></div>',
       '<div class="rblx-membership-promo-perks"><div class="rblx-membership-promo-section">General benefits</div>' + config.generalPerks.map(function (perk) { return perk === "Includes All Plus Benefits" ? '<span class="rblx-membership-promo-included"><b>+</b>Includes All Plus Benefits</span>' : '<span><b>+</b>' + perk + '</span>'; }).join("") + '<div class="rblx-membership-promo-section">AI benefits</div>' + config.aiPerks.map(function (perk) { return '<span><b>+</b>' + perk + '</span>'; }).join("") + '</div>',
       showBoxAd ? '<div class="rblx-token-promo-ad" data-rblx-promo-box-ad><span>Advertisement</span></div>' : '',
       '<div class="rblx-membership-promo-footer"><div class="rblx-membership-promo-nav"><button type="button" class="rblx-membership-promo-arrow" data-membership-promo-prev aria-label="Show previous membership plan"></button><div class="rblx-membership-promo-progress" aria-label="Membership plan rotation timer"><span></span></div><button type="button" class="rblx-membership-promo-arrow" data-membership-promo-next aria-label="Show next membership plan"></button></div><a class="rblx-membership-promo-action" href="./subscriptions">' + config.action + '</a></div>'
@@ -7211,7 +7192,6 @@
           ? buildAiTokenPromoMarkup(offer.pack)
           : buildMembershipPromoMarkup(offer.plan, document.body.classList.contains("rblx-home-page") ? "View" : "Try Now", showPromoBoxAd);
         promo.setAttribute("data-rblx-promo-ready", "");
-        applyProSaleStatus();
         if (showPromoBoxAd) mountAiTokenPromoAd(promo);
 
         var progress = promo.querySelector(".rblx-membership-promo-progress span");

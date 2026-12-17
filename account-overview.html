@@ -1778,7 +1778,7 @@
                       <div><span>Total saved</span><strong id="acctPromotionSavings">$0.00</strong></div>
                       <small>Total discounts from completed RBLXTools purchases and promotions.</small>
                     </div>
-                    <div class="acct-promotion-section"><h4>Active promotions</h4><div id="acctPromotionCodes" class="acct-promotion-empty">Loading active promotions...</div></div>
+                    <div class="acct-promotion-section"><h4>Active promotions</h4><div id="acctPromotionCodes" class="acct-promotion-empty">No public promo codes are active right now.</div></div>
                   </section>
 
                   <section class="acct-block" data-account-section="settings">
@@ -2158,7 +2158,6 @@
         acctBillingPaymentCloseButton: document.getElementById("acctBillingPaymentCloseButton"),
         acctBillingInvoices: document.getElementById("acctBillingInvoices"),
         acctPromotionSavings: document.getElementById("acctPromotionSavings"),
-        acctPromotionCodes: document.getElementById("acctPromotionCodes"),
         acctStripeStatus: document.getElementById("acctStripeStatus"),
         acctMembershipSource: document.getElementById("acctMembershipSource"),
         acctPlusDaysLeft: document.getElementById("acctPlusDaysLeft"),
@@ -3513,39 +3512,6 @@
         if (els.acctPromotionSavings) els.acctPromotionSavings.textContent = formatBillingMoney(state.billing && state.billing.totalSavingsCents || 0, "USD");
       }
 
-      async function loadPromotionDetails() {
-        if (!state.user || !state.user.id || !els.acctPromotionCodes) return;
-        try {
-          var promotion = await apiRequest("/auth/pro-sale-status", { method: "GET" });
-          if (!promotion || !promotion.active) {
-            els.acctPromotionCodes.innerHTML = '<div class="acct-promotion-empty">No public promo codes are active right now.</div>';
-            return;
-          }
-          var remaining = Math.max(0, Number(promotion.remaining || 0));
-          var maximum = Math.max(0, Number(promotion.maxRedemptions || 0));
-          var discount = Number(promotion.percentOff || 0) ? Number(promotion.percentOff) + "% off a Pro monthly membership" : "Available for a Pro monthly membership";
-          var code = String(promotion.code || "LETSGOPRO").replace(/[&<>]/g, function (char) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]; });
-          els.acctPromotionCodes.innerHTML = '<div class="acct-promotion-offer"><div><div class="acct-promotion-code-row"><button id="acctPromotionCode" class="acct-promotion-code" type="button" title="Copy code" aria-label="Copy promo code ' + code + '">' + code + '</button></div><p>' + discount + '</p></div><div class="acct-promotion-availability" aria-live="polite"><strong>' + remaining + '/' + (maximum || 6) + '</strong><span>uses remaining</span></div></div>';
-          var codeButton = document.getElementById("acctPromotionCode");
-          if (codeButton) codeButton.addEventListener("click", copyPromotionCode);
-        } catch (_error) {
-          els.acctPromotionCodes.innerHTML = '<div class="acct-promotion-empty">Active promotions are unavailable right now.</div>';
-        }
-      }
-
-      async function copyPromotionCode() {
-        var code = document.getElementById("acctPromotionCode");
-        if (!code) return;
-        try {
-          await navigator.clipboard.writeText(code.textContent.trim());
-          code.classList.remove("is-copied");
-          void code.offsetWidth;
-          code.classList.add("is-copied");
-          code.title = "Copied";
-          window.setTimeout(function () { if (code.isConnected) { code.classList.remove("is-copied"); code.title = "Copy code"; } }, 1400);
-        } catch (_error) { code.title = "Copy unavailable"; }
-      }
-
       function closeBillingPaymentEditor() {
         if (state.billingElements) { try { state.billingElements.unmount(); } catch (_error) {} }
         state.billingElements = null;
@@ -4043,7 +4009,6 @@
           if (name === "billing") loadBillingDetails();
           if (name === "referrals") loadReferralDashboard();
           if (name === "rewards") loadRewardHistory();
-          if (name === "promotions") loadPromotionDetails();
           if (name === "levels" || name === "rakeback") loadRewardsLevels();
         }
 
@@ -4095,13 +4060,12 @@
         var active = state.selectedAccountTab || "settings";
         if (active === "bot") return loadBotDashboard();
         else if (active === "billing") return loadBillingDetails();
-        else if (active === "promotions") return loadPromotionDetails();
+        else if (active === "promotions") return;
         else if (active === "referrals") return loadReferralDashboard();
         else if (active === "rewards") return loadRewardHistory();
         else if (active === "levels" || active === "rakeback") return loadRewardsLevels();
         else return loadDiscordLinkStatus();
       }
-      window.setInterval(function () { if (state.selectedAccountTab === "promotions") loadPromotionDetails(); }, 30000);
       loadProfile();
       syncBioCount();
       // The panel layout is already final at this point, so a short-lived
