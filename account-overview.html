@@ -2884,7 +2884,7 @@
         if (els.acctBotSetupRefreshButton) els.acctBotSetupRefreshButton.hidden = false;
         els.acctBotMode.textContent = dashboard.mode === "license" ? (String(dashboard.license?.plan || "license").replace(/^./, function(letter){ return letter.toUpperCase(); }) + " license") : dashboard.mode === "unlimited" ? "Legacy unlimited" : dashboard.mode === "admin" || dashboard.adminAccess ? "Admin preview" : "No license";
         els.acctBotUses.textContent = dashboard.license?.code || (dashboard.mode === "unlimited" ? "Unlimited" : "Not active");
-        document.getElementById("acctBotLicenseExpiry").textContent = dashboard.license?.expiresAt ? "Ends " + new Date(dashboard.license.expiresAt).toLocaleDateString() : "";
+        document.getElementById("acctBotLicenseExpiry").textContent = dashboard.license?.plan === "lifetime" ? "Lifetime · No expiration" : dashboard.license?.expiresAt ? "Ends " + new Date(dashboard.license.expiresAt).toLocaleDateString() : "";
         els.acctBotServer.textContent = dashboard.server ? dashboard.server.guildName : "Not connected";
         renderBotManagement(dashboard.server);
         renderBotCommandSwitches(dashboard);

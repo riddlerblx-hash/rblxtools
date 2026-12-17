@@ -30,6 +30,7 @@
   ].join('\n');
   document.head.appendChild(streakActions);
 
+  var licenseIcon = '<svg aria-hidden="true" width="26" height="16" viewBox="0 0 28 16" style="display:inline-block;vertical-align:middle;flex:none;margin-right:5px;color:var(--rblx-license-color,#ffd26a)" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M14 8C10 3 9 2 6.5 2C0 2 0 14 6.5 14C11 14 17 2 21.5 2C28 2 28 14 21.5 14C19 14 18 13 14 8Z"/></svg>';
   var API_BASE = window.location.origin;
   var BRAND_LOGO_URL = "/assets/rblxtools-logo.png";
   var THEME_LOGO_URLS = {
@@ -1108,7 +1109,7 @@
         '<div class="rblx-shell-membership-gate-card" role="dialog" aria-modal="true" aria-labelledby="rblxShellAnimationGateTitle">' +
           '<h3 id="rblxShellAnimationGateTitle">Animations is available with <span class="rblx-shell-gate-plus">Plus</span> or <span class="rblx-shell-gate-pro">Pro</span>.</h3>' +
           '<p>Choose a membership to unlock the animation tool and the creator benefits that come with it.</p>' +
-          '<div class="rblx-shell-gate-benefits"><section><strong>Plus</strong><span>30 AI Credits Every Month</span><span>Animation Studio</span><span>Bulk Downloads (1-5)</span><span>Much More</span></section><section><strong>Pro</strong><span>Everything from Plus</span><span>200 AI Credits Every Month</span><span>∞ Discord Bot License</span><span>Bulk Downloads (5-10)</span><span>Much More to Offer</span></section></div>' +
+          '<div class="rblx-shell-gate-benefits"><section><strong>Plus</strong><span>30 AI Credits Every Month</span><span>Animation Studio</span><span>Bulk Downloads (1-5)</span><span>Much More</span></section><section><strong>Pro</strong><span>Everything from Plus</span><span>200 AI Credits Every Month</span><span>' + licenseIcon + 'Discord Bot License</span><span>Bulk Downloads (5-10)</span><span>Much More to Offer</span></section></div>' +
           '<div class="rblx-shell-membership-gate-actions"><button class="rblx-shell-membership-gate-cancel" type="button" data-rblx-animation-gate-cancel="true">Cancel</button><a class="rblx-shell-membership-gate-button" href="./subscriptions">View Plans</a></div>' +
           '</div>' +
         buildModalAdRailsMarkup() +
@@ -5947,7 +5948,7 @@
       if (window.RBLXToolsStorePages?.[route]) return Promise.resolve();
       return new Promise(function (resolve, reject) {
         var script = document.createElement("script");
-        script.src = "/" + route + "-page.js";
+        script.src = "/" + route + "-page.js" + (route === "discord-bot" ? "?v=license-lifetime-1" : "");
         script.onload = resolve;
         script.onerror = reject;
         document.head.appendChild(script);
@@ -7019,7 +7020,7 @@
       subtitle: "Monthly membership",
       title: "Pro",
       action: actionLabel || "Try Now",
-      generalPerks: ["Includes All Plus Benefits", "∞ Discord Bot License <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Your Discord bot license lets you use the bot on your server without a time limit while your Pro membership is active.\" aria-label=\"More information about the Discord Bot License\" tabindex=\"0\">!</span>", "Bulk Downloads (5-10) <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Download or process up to 10 supported IDs together in one batch, depending on the tool.\" aria-label=\"More information about Pro bulk downloads\" tabindex=\"0\">!</span>", "Custom Chat Tag", "2× XP Multiplier <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Earn double the usual XP from eligible RBLXTools activity, including AI generations, tool use, and purchases.\" aria-label=\"More information about the Pro XP multiplier\" tabindex=\"0\">!</span>", "2× Daily Reward Multiplier <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Your daily streak rewards earn double XP, RBLX Points, and AI Tokens.\" aria-label=\"More information about the Pro daily reward multiplier\" tabindex=\"0\">!</span>"],
+      generalPerks: ["Includes All Plus Benefits", licenseIcon + "Discord Bot License <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Your Discord bot license lets you use the bot on your server without a time limit while your Pro membership is active.\" aria-label=\"More information about the Discord Bot License\" tabindex=\"0\">!</span>", "Bulk Downloads (5-10) <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Download or process up to 10 supported IDs together in one batch, depending on the tool.\" aria-label=\"More information about Pro bulk downloads\" tabindex=\"0\">!</span>", "Custom Chat Tag", "2× XP Multiplier <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Earn double the usual XP from eligible RBLXTools activity, including AI generations, tool use, and purchases.\" aria-label=\"More information about the Pro XP multiplier\" tabindex=\"0\">!</span>", "2× Daily Reward Multiplier <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Your daily streak rewards earn double XP, RBLX Points, and AI Tokens.\" aria-label=\"More information about the Pro daily reward multiplier\" tabindex=\"0\">!</span>"],
       aiPerks: ["200 AI Credits Every Month", "30 Savable Thumbnail Generations (+27)", "18 Savable AI UGC Slots (+15)", "6 AI Thumbnail References <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Add up to six images as visual references when creating an AI thumbnail, giving the generator more direction.\" aria-label=\"More information about thumbnail references\" tabindex=\"0\">!</span>", "All Thumbnail Aspect Ratios", "4K AI Thumbnail Quality", "8K Source Textures in UGC AI (Game Assets)", "UGC AI PBR Texture Enhancements <span class=\"perk-info rblx-membership-promo-info\" data-rblx-info-tooltip=\"Adds material-style texture details such as surface depth, shine, and roughness to supported AI UGC texture work.\" aria-label=\"More information about PBR texture enhancements\" tabindex=\"0\">!</span>", "20% Off Your AI Generations"]
     } : {
       price: "$1.00",
@@ -7033,7 +7034,7 @@
       '<div class="rblx-membership-promo-floaters ' + (isPro ? 'is-pro' : 'is-plus') + '" aria-hidden="true"><span>' + floatingMark + '</span><span>' + floatingMark + '</span><span>' + floatingMark + '</span><span>' + floatingMark + '</span><span>' + floatingMark + '</span><span>' + floatingMark + '</span></div>',
       '<h3 class="rblx-membership-promo-title">' + config.title + '</h3>',
       '<div class="rblx-membership-promo-price-box"><span class="rblx-membership-promo-price">' + config.price + '</span><small>' + config.subtitle + '</small></div>',
-      '<div class="rblx-membership-promo-perks"><div class="rblx-membership-promo-section">General benefits</div>' + config.generalPerks.map(function (perk) { return perk === "Includes All Plus Benefits" ? '<span class="rblx-membership-promo-included"><b>+</b>Includes All Plus Benefits</span>' : '<span><b>+</b>' + perk + '</span>'; }).join("") + '<div class="rblx-membership-promo-section">AI benefits</div>' + config.aiPerks.map(function (perk) { return '<span><b>+</b>' + perk + '</span>'; }).join("") + '</div>',
+      '<div class="rblx-membership-promo-perks"><div class="rblx-membership-promo-section">General benefits</div>' + config.generalPerks.map(function (perk) { return perk === "Includes All Plus Benefits" ? '<span class="rblx-membership-promo-included"><b>+</b>Includes All Plus Benefits</span>' : '<span>' + (perk.startsWith(licenseIcon) ? '' : '<b>+</b>') + perk + '</span>'; }).join("") + '<div class="rblx-membership-promo-section">AI benefits</div>' + config.aiPerks.map(function (perk) { return '<span><b>+</b>' + perk + '</span>'; }).join("") + '</div>',
       showBoxAd ? '<div class="rblx-token-promo-ad" data-rblx-promo-box-ad><span>Advertisement</span></div>' : '',
       '<div class="rblx-membership-promo-footer"><div class="rblx-membership-promo-nav"><button type="button" class="rblx-membership-promo-arrow" data-membership-promo-prev aria-label="Show previous membership plan"></button><div class="rblx-membership-promo-progress" aria-label="Membership plan rotation timer"><span></span></div><button type="button" class="rblx-membership-promo-arrow" data-membership-promo-next aria-label="Show next membership plan"></button></div><a class="rblx-membership-promo-action" href="./subscriptions">' + config.action + '</a></div>'
     ].join("");

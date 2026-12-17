@@ -11,26 +11,28 @@
       }).then(function(prices) {
         if (signal.aborted) return;
         var money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-        ['week', 'month', 'year'].forEach(function(term) {
+        ['week', 'month', 'year', 'lifetime'].forEach(function(term) {
           var price = prices[term];
           var amount = root.querySelector('#'+'license-price-' + term);
-          var hasOffer = Boolean(price && Number.isInteger(price.firstPayment) && price.firstPayment < price.unitAmount);
+          if (!amount) return;
+          var hasOffer = Boolean(term !== 'lifetime' && price && Number.isInteger(price.firstPayment) && price.firstPayment < price.unitAmount);
           amount.textContent = price ? money.format((hasOffer ? price.firstPayment : price.unitAmount) / 100) : 'Currently unavailable';
           var offer = root.querySelector('#'+'license-offer-' + term);
           var originalPrice = root.querySelector('#'+'license-original-' + term);
           var badge = root.querySelector('#'+'license-badge-' + term);
-          offer.hidden = originalPrice.hidden = !hasOffer;
+          if (offer) offer.hidden = !hasOffer;
+          if (originalPrice) originalPrice.hidden = !hasOffer;
           if (badge) badge.hidden = !hasOffer;
           if (hasOffer) {
             var regular = money.format(price.unitAmount / 100);
             originalPrice.textContent = regular;
-            offer.textContent = 'First payment only, then ' + regular + ' ' + price.period + '.';
+            offer.textContent = 'First year for eligible buyers. Renews at ' + regular + ' per year.';
           }
           var xp = root.querySelector('#'+'license-xp-' + term);
           xp.hidden = !price || !Number.isFinite(price.purchaseXp);
           if (!xp.hidden) xp.textContent = '+' + price.purchaseXp.toLocaleString() + ' XP';
           amount.classList.toggle('license-price-unavailable', !price);
-          root.querySelector('#'+'license-period-' + term).textContent = price && !hasOffer ? ' / ' + price.period.replace(/^every (?:1 )?/, '') : '';
+          root.querySelector('#'+'license-period-' + term).textContent = price && term !== 'lifetime' && !hasOffer ? ' / ' + price.period.replace(/^every (?:1 )?/, '') : '';
           root.querySelector('#'+'license-buy-' + term).hidden = !price;
         });
         root.querySelector('#license-pricing-status').hidden = true;

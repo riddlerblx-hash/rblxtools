@@ -519,7 +519,7 @@ async function handleChatInput(interaction) {
       if (!interaction.inGuild()) throw new Error("Run `/verify license` inside the Discord server you want to unlock.");
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) throw new Error("You need the Manage Server permission to verify a license for this server.");
       const license = await activateDiscordBotLicense({ code: interaction.options.getString("license", true), guildId: interaction.guildId, guildName: interaction.guild?.name || "Discord server" });
-      await interaction.editReply("License verified. This server has **" + license.plan + "** RBLXTools Bot access until **" + new Date(license.expiresAt).toLocaleString() + "**.");
+      await interaction.editReply(license.plan === "lifetime" ? "License verified. This server has **lifetime** RBLXTools Bot access." : "License verified. This server has **" + license.plan + "** RBLXTools Bot access until **" + new Date(license.expiresAt).toLocaleString() + "**.");
     } catch (error) {
       await interaction.editReply(error.message || "This license could not be verified.");
     }
@@ -531,7 +531,7 @@ async function handleChatInput(interaction) {
       const license = await verifyDiscordBotLicense(interaction.options.getString("license", true));
       if (!license.active) throw new Error(license.reason || "This license is not active.");
       const verified = license.verifiedGuildId ? "\nVerified server: `" + license.verifiedGuildId + "`" : "\nNot yet verified in a Discord server.";
-      await interaction.editReply("**RBLXTools Bot license**\nPlan: **" + license.plan + "**\nExpires: **" + new Date(license.expiresAt).toLocaleString() + "**" + verified);
+      await interaction.editReply("**RBLXTools Bot license**\nPlan: **" + license.plan + "**\nExpires: **" + (license.plan === "lifetime" ? "Never" : new Date(license.expiresAt).toLocaleString()) + "**" + verified);
     } catch (error) {
       await interaction.editReply(error.message || "This license could not be checked.");
     }

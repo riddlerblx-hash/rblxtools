@@ -126,6 +126,12 @@ function stackedDailyBank(server, memberId, dailyLimit, dateKey) { const saved =
 function advanceStackedDailyBank(server, memberId, dailyLimit, dateKey) { const bank = stackedDailyBank(server, memberId, dailyLimit, dateKey); server.userDailyUseBanks = server.userDailyUseBanks && typeof server.userDailyUseBanks === "object" ? server.userDailyUseBanks : {}; server.userDailyUseBanks[memberId] = bank; return bank; }
 function dashboardDraft(source) { const value = source && typeof source === "object" ? source : {}; return { perUserLimit: Math.max(0, Number(value.perUserLimit ?? value.perUserDailyLimit ?? 0)), userLimitEnabled: Boolean(value.userLimitEnabled ?? value.dailyLimitEnabled), userLimitPeriod: normalizeUsagePeriod(value.userLimitPeriod), userLimitStackingEnabled: Boolean(value.userLimitStackingEnabled), roleDailyLimits: normalizeRoleDailyLimits(value.roleDailyLimits), roleDailyLimitsEnabled: Boolean(value.roleDailyLimitsEnabled), roleLimitPeriod: normalizeUsagePeriod(value.roleLimitPeriod), paused: Boolean(value.paused), blockedCommands: normalizeBlockedCommands(value.blockedCommands), sharedPaidCommands: normalizeSharedPaidCommands(value.sharedPaidCommands), alertsEnabled: Boolean(value.alertsEnabled), alertThresholds: normalizeAlertThresholds(value.alertThresholds), alertChannelId: String(value.alertChannelId || ""), usageCounterChannelId: String(value.usageCounterChannelId || "") }; }
 
+function licenseExpiry(license) {
+  if (!license || license.expiredByAdminAt) return 0;
+  if (license.plan === "lifetime" && license.expiresAt === null) return Infinity;
+  return Date.parse(license.expiresAt) || 0;
+}
+
 function buildDashboard(store, appUserId) {
   const userId = String(appUserId || "").trim();
   const subscription = store.unlimitedByAppUserId[userId] || null;
@@ -133,8 +139,8 @@ function buildDashboard(store, appUserId) {
   const totalUses = server ? serverTotalUses(store, server) : unassignedUses(store, userId);
   const draftSettings = dashboardDraft(store.dashboardDraftsByAppUserId[userId]);
   const usedUses = Math.max(0, Number(server?.usedUses || 0));
-  const licenses = Object.values(store.licensesByCode || {}).filter((license) => String(license?.appUserId || "") === userId).sort((a, b) => Date.parse(b?.expiresAt || 0) - Date.parse(a?.expiresAt || 0));
-  const activeLicense = licenses.find((license) => Date.parse(license?.expiresAt || 0) > Date.now()) || null;
+  const licenses = Object.values(store.licensesByCode || {}).filter((license) => String(license?.appUserId || "") === userId).sort((a, b) => licenseExpiry(b) - licenseExpiry(a));
+  const activeLicense = licenses.find((license) => licenseExpiry(license) > Date.now()) || null;
   return {
     access: Boolean(activeLicense) || totalUses > 0 || isUnlimitedActive(subscription), mode: activeLicense ? "license" : isUnlimitedActive(subscription) ? "unlimited" : totalUses > 0 ? "uses" : "locked",
     totalUses, usedUses, remainingUses: Math.max(0, totalUses - usedUses), subscription,
@@ -155,7 +161,11 @@ async function grantDiscordBotLicense(session, paidThrough) {
   const sessionId = String(session?.id || "").trim();
   const days = Number.parseInt(session?.metadata?.discordBotLicenseDays, 10);
   const plan = String(session?.metadata?.discordBotLicensePlan || "").trim().toLowerCase();
-  if (!userId || !sessionId || !Number.isFinite(days) || days < 1 || !["weekly", "monthly", "annual"].includes(plan)) throw new Error("Discord bot license checkout metadata is invalid.");
+  const lifetime = plan === "lifetime";
+  const validTerm = lifetime
+    ? days === 0 && !paidThrough && session.mode === "payment" && session.status === "complete" && session.payment_status === "paid"
+    : Number.isFinite(days) && days > 0 && ["weekly", "monthly", "annual"].includes(plan);
+  if (!userId || !sessionId || !validTerm) throw new Error("Discord bot license checkout metadata is invalid.");
   return updateStore((store) => {
     const priorCode = store.processedLicenseCheckoutIds[sessionId];
     const prior = store.licensesByCode[priorCode];
@@ -166,7 +176,7 @@ async function grantDiscordBotLicense(session, paidThrough) {
       return prior;
     }
     const now = new Date();
-    const expiresAt = paidThrough ? toIsoFromUnix(paidThrough) : new Date(now.getTime() + days * 86400000).toISOString();
+    const expiresAt = lifetime ? null : paidThrough ? toIsoFromUnix(paidThrough) : new Date(now.getTime() + days * 86400000).toISOString();
     const code = makeLicenseCode(store);
     const stripeReference = paidThrough ? { stripeSubscriptionId: sessionId } : { stripeCheckoutSessionId: sessionId };
     const license = {
@@ -203,7 +213,7 @@ async function listDiscordBotLicenses() {
   const store = await readStore();
   return Object.values(store.licensesByCode || {}).map((license) => ({
     ...license,
-    active: Date.parse(license?.expiresAt || 0) > Date.now(),
+    active: licenseExpiry(license) > Date.now(),
   })).sort((a, b) => Date.parse(b.issuedAt || 0) - Date.parse(a.issuedAt || 0));
 }
 
@@ -223,13 +233,13 @@ async function verifyDiscordBotLicense(code) {
   const normalized = String(code || "").trim().toUpperCase();
   const store = await readStore(); const license = store.licensesByCode[normalized] || null;
   if (!license) return { active: false, reason: "License not found." };
-  if (Date.parse(license.expiresAt || 0) <= Date.now()) return { active: false, reason: "License expired.", expiresAt: license.expiresAt };
+  if (licenseExpiry(license) <= Date.now()) return { active: false, reason: "License expired.", expiresAt: license.expiresAt };
   return { active: true, code: license.code, plan: license.plan, issuedAt: license.issuedAt, expiresAt: license.expiresAt, verifiedGuildId: license.verifiedGuildId || null, lastVerifiedAt: license.lastVerifiedAt || null };
 }
 
 function activeLicense(store, code) {
   const license = store.licensesByCode[String(code || "").trim().toUpperCase()] || null;
-  return license && Date.parse(license.expiresAt || 0) > Date.now() ? license : null;
+  return license && licenseExpiry(license) > Date.now() ? license : null;
 }
 
 async function activateDiscordBotLicense({ code, guildId, guildName }) {

@@ -12162,13 +12162,14 @@ app.post("/store/confirm-discord-bot-use-checkout", async (req, res) => {
 });
 
 const DISCORD_BOT_LICENSE_PLANS = {
-  week: { key: "weekly", days: 7, priceId: "price_1Ul13xGrZOEMBkuumpb4tmai" },
-  month: { key: "monthly", days: 30, priceId: "price_1Ul15kGrZOEMBkuugAY6kguf", offer: {
-    code: "2OFF30D", couponId: "5W2KXHEY", promotionId: "promo_1Ul2gKGrZOEMBkuubC0k4Kqt", amountOff: 200,
+  week: { key: "weekly", interval: "week", amount: 125, days: 7, priceId: "price_1Ul13xGrZOEMBkuumpb4tmai" },
+  month: { key: "monthly", interval: "month", amount: 500, days: 30, priceId: "price_1Ul15kGrZOEMBkuugAY6kguf", offer: {
+    automatic: false, code: "2OFF30D", couponId: "5W2KXHEY", promotionId: "promo_1Ul2gKGrZOEMBkuubC0k4Kqt", amountOff: 200,
   } },
-  year: { key: "annual", days: 365, priceId: "price_1Ul17MGrZOEMBkuulo7KbXpv", offer: {
+  year: { key: "annual", interval: "year", amount: 6000, days: 365, priceId: "price_1Ul17MGrZOEMBkuulo7KbXpv", offer: {
     code: "50OFF1YR", couponId: "v3NTXMQ6", promotionId: "promo_1Ul2f2GrZOEMBkuuPSec6k0u", percentOff: 50,
   } },
+  lifetime: { key: "lifetime", days: 0, amount: 9999 },
 };
 
 const DISCORD_BOT_LICENSE_OFFERS = Object.values(DISCORD_BOT_LICENSE_PLANS).flatMap((plan) => plan.offer ? [plan.offer] : []);
@@ -12228,7 +12229,30 @@ async function getDiscordBotOfferQuote(plan, price, user, customer, history) {
 }
 
 const discordBotStripePrices = new Map();
-function getDiscordBotStripePrice(plan) {
+// Use the existing Stripe products for coupon eligibility. New checkouts use
+// inline USD prices so previously purchased subscriptions keep their terms.
+async function getDiscordBotStripePrice(plan) {
+  if (!plan.interval) return { active: true, currency: "usd", unit_amount: plan.amount, recurring: null };
+  const template = await getDiscordBotProductTemplate(plan);
+  if (!template.product?.id || template.product.deleted || template.product.active === false) {
+    throw new Error("Discord bot product unavailable.");
+  }
+  return { ...template, active: true, unit_amount: plan.amount, currency: "usd",
+    recurring: { interval: plan.interval, interval_count: 1 } };
+}
+
+function discordBotLineItem(price) {
+  const price_data = { currency: price.currency, unit_amount: price.unit_amount };
+  if (price.recurring) {
+    price_data.product = price.product.id;
+    price_data.recurring = price.recurring;
+  } else {
+    price_data.product_data = { name: "Lifetime Discord Bot License" };
+  }
+  return { price_data, quantity: 1 };
+}
+
+function getDiscordBotProductTemplate(plan) {
   const cached = discordBotStripePrices.get(plan.priceId);
   if (cached?.expiresAt > Date.now()) return cached.request;
   const request = stripeClient.prices.retrieve(plan.priceId, { expand: ["product"] }).catch((error) => {
@@ -12244,12 +12268,13 @@ function getDiscordBotLicenseImage(price) {
 }
 
 function getDiscordBotLicensePeriod(price) {
+  if (!price.recurring) return "one-time";
   const { interval, interval_count: count } = price.recurring;
   return count === 1 ? "every " + interval : "every " + count + " " + interval + "s";
 }
 
 function getDiscordBotLicenseProductName(price, plan) {
-  return cleanText(price?.product?.name, 160) || plan.days + "-Day Discord Bot Licenses";
+  return plan.key[0].toUpperCase() + plan.key.slice(1) + " Discord Bot License";
 }
 
 function discordBotCheckoutXp(cents, multiplier, productType = "discord_bot_license") {
@@ -12270,15 +12295,18 @@ app.get("/store/discord-bot-license-pricing", async (req, res) => {
         console.warn("Could not load Discord Bot offer history:", error.message);
         return null;
       }),
-    ]) : [];
+    ]) : [null, { redeemed: new Set(), sessions: new Map() }];
     const xpMultiplier = getPaidXpMultiplier(membership);
     const prices = await Promise.all(Object.entries(DISCORD_BOT_LICENSE_PLANS).map(async ([term, plan]) => {
-      const price = await getDiscordBotStripePrice(plan);
-      if (!price.active || !price.recurring || !Number.isInteger(price.unit_amount) || price.currency !== "usd") {
+      const price = await getDiscordBotStripePrice(plan).catch((error) => {
+        console.warn("Discord bot price unavailable", term, error.message);
+        return null;
+      });
+      if (!price?.active || (plan.interval && !price.recurring) || !Number.isInteger(price.unit_amount) || price.currency !== "usd") {
         return [term, null];
       }
       const period = getDiscordBotLicensePeriod(price);
-      const quote = await getDiscordBotOfferQuote(plan, price, user, customer, history).catch((error) => {
+      const quote = plan.offer?.automatic === false ? null : await getDiscordBotOfferQuote(plan, price, user || { id: "" }, customer, history).catch((error) => {
         console.warn("Could not verify Discord Bot offer:", error.message);
         return null;
       });
@@ -12309,7 +12337,7 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
     if (reserved && reserved !== plan.offer) {
       return res.status(400).json({ error: "This offer is only available for its Discord Bot license plan." });
     }
-    const wantsOffer = reserved || (!code && req.body?.skipAutomaticDiscount !== true && plan.offer);
+    const wantsOffer = reserved || (!code && req.body?.skipAutomaticDiscount !== true && plan.offer?.automatic !== false && plan.offer);
     const customerParams = await getStripeCheckoutCustomerParams(user);
     const [membership, price, history] = await Promise.all([
       resolveMembershipSnapshot(user),
@@ -12319,7 +12347,7 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
     const quote = wantsOffer ? await getDiscordBotOfferQuote(plan, price, user, customerParams.customer, history) : null;
     if (reserved && !quote) return res.status(400).json({ error: "This offer is no longer available for your account." });
     const promotionOptions = quote ? { discounts: [{ promotion_code: quote.offer.promotionId }] }
-      : await getStripePromotionOptions(req, plan.priceId, user, undefined, customerParams.customer);
+      : await getStripePromotionOptions(req, null, user, price.unit_amount, customerParams.customer, price.product?.id);
     const priorXpMultiplier = getPaidXpMultiplier(membership);
     const productName = getDiscordBotLicenseProductName(price, plan);
     const metadata = {
@@ -12338,7 +12366,7 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
       productPeriod: getDiscordBotLicensePeriod(price),
       purchaseXp: discordBotCheckoutXp(session.amount_total ?? 0, Number(session.metadata?.priorXpMultiplier) || 1),
     });
-    const openOffer = quote?.previous.find((session) => session.status === "open");
+    const openOffer = quote?.previous.find((session) => session.status === "open" && session.amount_subtotal === price.unit_amount);
     if (openOffer) {
       const session = await stripeClient.checkout.sessions.retrieve(openOffer.id);
       if (session.status !== "open") return res.status(409).json({ error: "This offer checkout changed. Try again." });
@@ -12349,12 +12377,12 @@ app.post("/store/create-discord-bot-license-checkout", async (req, res) => {
     }
     // Parallel tabs use the same Stripe session until it expires or is paid.
     const attempt = quote?.previous[0]?.id || "first";
-    const stripeOptions = quote ? { idempotencyKey: ["discord-license-offer", user.id, quote.offer.promotionId, attempt].join(":") } : undefined;
+    const stripeOptions = quote ? { idempotencyKey: ["discord-license-offer", user.id, quote.offer.promotionId, price.unit_amount, attempt].join(":") } : undefined;
     const checkoutSession = await stripeClient.checkout.sessions.create({
-      mode: "subscription",
+      mode: plan.interval ? "subscription" : "payment",
       ...customerParams,
-      line_items: [{ price: plan.priceId, quantity: 1 }],
-      subscription_data: { metadata },
+      line_items: [discordBotLineItem(price)],
+      ...(plan.interval ? { subscription_data: { metadata } } : {}),
       ...buildCheckoutReturnOptions(req, getSanitizedAppBaseUrl() + "/purchase-success?session_id={CHECKOUT_SESSION_ID}", getSafeDiscordBotStoreCancelUrl()),
       ...promotionOptions,
       client_reference_id: user.id,
@@ -12393,6 +12421,11 @@ function isCompletedOneTimeCheckout(session) {
 
 async function fulfillDiscordBotLicenseCheckout(session) {
   if (session.metadata?.productType !== "discord_bot_license") return null;
+  if (session.metadata.discordBotLicensePlan === "lifetime") {
+    if (session.mode !== "payment" || session.status !== "complete" || session.payment_status !== "paid" ||
+        session.currency !== "usd" || session.amount_subtotal !== DISCORD_BOT_LICENSE_PLANS.lifetime.amount) return null;
+    return grantDiscordBotLicense(session);
+  }
   if (isCompletedOneTimeCheckout(session)) return grantDiscordBotLicense(session);
   if (session.mode !== "subscription" || session.status !== "complete" || typeof session.subscription !== "string") return null;
   const invoices = await stripeClient.invoices.list({ subscription: session.subscription, status: "paid", limit: 10 });
@@ -12657,7 +12690,7 @@ app.get("/auth/membership-pricing", async (_req, res) => {
         status: session?.status || null,
         paymentStatus: session?.payment_status || null,
         mode: session?.mode || null,
-        itemName: items[0]?.description || "RBTools Plus",
+        itemName: (session.metadata?.productType === "discord_bot_license" && session.metadata.productName) || items[0]?.description || "RBTools Plus",
         items,
         amountTotal,
         amountTotalFormatted,

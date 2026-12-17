@@ -5,10 +5,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Discord Bot Licenses - RBLXTools</title>
-  <meta name="description" content="Choose a time-based RBLXTools Discord bot license." />
+  <meta name="description" content="Choose a weekly, monthly, annual, or lifetime RBLXTools Discord bot license." />
 <link rel="stylesheet" href="./global-shell.css?v=20260929-rewards-bonus" />
   <link rel="stylesheet" href="./mobile-overrides.css?v=20260831-2" />
-  <style>
+  <style data-rblx-store-style>
     :root { --ink:#f6f8ff; --muted:#a6b4ca; --panel:#101b31; --line:rgba(129,169,255,.25); --aqua:#55e6dc; --blue:#71a5ff; --coral:#ff5c67; --gold:#ffd56d; }
     * { box-sizing:border-box; }
     body { min-width:0; margin:0; color:var(--ink); background:radial-gradient(circle at 15% 12%,rgba(73,119,255,.19),transparent 28%),radial-gradient(circle at 91% 68%,rgba(68,227,211,.13),transparent 31%),#070d18; font-family:Arial,sans-serif; }
@@ -26,7 +26,7 @@
     .bot-profile-kicker { margin:0 0 5px; color:#7eece4; font-size:10px; font-weight:900; letter-spacing:1.25px; text-transform:uppercase; }.bot-profile h2 { margin:0; color:#fff; font:900 25px/.98 Arial,sans-serif; letter-spacing:-.045em; }.bot-app { display:inline-block; margin-left:6px; padding:3px 5px; border-radius:5px; color:#fff; background:#5865f2; font-size:9px; font-weight:900; letter-spacing:.05em; vertical-align:middle; }.bot-profile p { margin:8px 0 0; color:#b5c4d9; font-size:12px; font-weight:700; line-height:1.45; }.bot-profile-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }.bot-profile-actions a { display:inline-flex; align-items:center; justify-content:center; min-height:38px; padding:0 13px; border:1px solid rgba(128,166,244,.37); border-radius:10px; color:#eaf4ff; background:rgba(69,92,135,.2); font-size:11px; font-weight:900; text-decoration:none; }.bot-profile-actions a:first-child { border-color:rgba(85,230,220,.72); color:#07151c; background:linear-gradient(135deg,#5ae9df,#73a8ff); }.bot-profile-actions a:hover { filter:brightness(1.08); transform:translateY(-1px); }
     .bot-profile-commands { grid-column:1/-1; padding-top:17px; border-top:1px solid rgba(145,181,237,.19); }.bot-profile-commands h3 { margin:0 0 11px; color:#fff; font-size:14px; letter-spacing:-.02em; }.command-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }.command-item { min-width:0; padding:11px; border:1px solid rgba(126,166,237,.17); border-radius:11px; background:rgba(5,13,26,.35); }.command-item code { display:block; overflow:hidden; color:#8cf3e9; font:900 12px/1.2 Consolas,monospace; text-overflow:ellipsis; white-space:nowrap; }.command-item p { margin:6px 0 0; color:#acbdd3; font-size:10px; font-weight:700; line-height:1.38; }
     .store-grid[hidden] { display:none !important; }
-    .store-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; align-items:stretch; }
+    .store-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; align-items:stretch; }
     .builder, .summary, .how { border:1px solid var(--line); border-radius:25px; background:linear-gradient(150deg,rgba(25,40,68,.96),rgba(8,15,27,.98)); box-shadow:0 28px 68px rgba(0,0,0,.26); }
     .builder { position:relative; min-height:448px; padding:clamp(24px,4vw,45px); overflow:hidden; }
     .builder::after { position:absolute; right:-64px; bottom:-84px; width:280px; height:280px; border:1px solid rgba(95,230,221,.18); border-radius:50%; box-shadow:0 0 0 24px rgba(95,230,221,.035),0 0 0 48px rgba(95,230,221,.02); content:""; pointer-events:none; }
@@ -59,6 +59,9 @@
     .license-pricing { display:grid; align-content:start; gap:5px; margin:18px 0 10px; }
     .license-original-price { color:#aab8cc; font-size:14px; font-weight:800; text-decoration-color:#ff7182; text-decoration-thickness:2px; }
     .price { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 7px; margin:0; font-size:clamp(36px,5.4vw,58px); font-weight:900; letter-spacing:-.065em; line-height:1; }
+    .store-grid .price { font-size:clamp(34px,3.3vw,46px); }
+    .store-grid .summary { min-width:0; padding:clamp(16px,1.5vw,23px); }
+    .store-grid .checkout { margin-top:auto; }
     .price small { color:#b7c6dd; font-size:clamp(12px,1.5vw,16px); font-weight:650; letter-spacing:0; white-space:nowrap; }
     .license-offer-details { margin:0; color:#b7c6dd; font-size:11px; line-height:1.4; }
     .license-xp { margin:1px 0 18px; color:#91f0bc; font-size:13px; font-weight:850; }
@@ -86,13 +89,14 @@
     .unlimited h2 { margin:0; color:#ffdf8c; font-size:20px; }.unlimited p { margin:6px 0 0; color:#c7b886; font-size:12px; font-weight:700; line-height:1.45; }.unlimited strong { color:#fff1bc; font-size:29px; letter-spacing:-.05em; white-space:nowrap; }.unlimited button { padding:11px 13px; border:1px solid rgba(255,221,130,.45); border-radius:10px; color:#fff2c3; background:rgba(122,86,21,.22); font:900 11px Arial,sans-serif; cursor:pointer; }.unlimited-try { color:#2a1b00 !important; background:linear-gradient(135deg,#ffe3a1,#d6a73d) !important; }.unlimited-plan-picker { display:grid; justify-items:end; gap:7px; }.unlimited-billing-switch { display:inline-flex; align-items:center; gap:7px; color:#d9c58d; font-size:10px; font-weight:900; }.unlimited-billing-switch input { appearance:none; width:33px; height:18px; margin:0; border:1px solid rgba(255,221,130,.42); border-radius:999px; background:rgba(17,19,33,.72); cursor:pointer; }.unlimited-billing-switch input::after { display:block; width:12px; height:12px; margin:2px; border-radius:50%; background:#ffe6a2; content:""; transition:transform .18s ease; }.unlimited-billing-switch input:checked::after { transform:translateX(15px); }
     .how { margin-top:18px; padding:26px; }.how h2 { font-size:27px; }.steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin-top:21px; }.step { min-width:0; padding:14px; border:1px solid rgba(127,162,224,.16); border-radius:15px; background:rgba(7,16,30,.36); }.step span { display:grid; width:25px; height:25px; place-items:center; border-radius:8px; color:#06111a; background:linear-gradient(135deg,var(--aqua),var(--blue)); font-size:11px; font-weight:900; }.step h3 { margin:13px 0 5px; font-size:14px; }.step p { margin:0; color:var(--muted); font-size:11px; font-weight:700; line-height:1.5; }
     .notice { display:none; position:fixed; bottom:25px; left:50%; z-index:10050; width:min(540px,calc(100vw - 28px)); padding:13px 18px; border:1px solid rgba(103,223,255,.42); border-radius:13px; color:#d9fffd; background:rgba(10,24,43,.97); box-shadow:0 18px 44px rgba(0,0,0,.34); font-size:12px; font-weight:800; line-height:1.4; text-align:center; transform:translateX(-50%); }.notice.show { display:block; }.notice.error { border-color:rgba(255,107,112,.58); color:#ffb7ba; }
+    @media (min-width:801px) and (max-width:1140px) { .store-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
     @media (max-width:800px) { .page { padding:39px 14px 76px; }.bot-profile { grid-template-columns:76px minmax(0,1fr); padding:16px; }.bot-profile-avatar { width:68px; height:68px; }.bot-profile-actions { grid-column:1/-1; justify-content:flex-start; }.command-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }.store-grid { grid-template-columns:1fr; }.unlimited { grid-template-columns:1fr auto; }.unlimited button { grid-column:1/-1; }.steps { grid-template-columns:repeat(2,minmax(0,1fr)); }.builder { min-height:0; }.rate-chip { display:none; } }
     @media (max-width:480px) { .builder,.summary,.how { border-radius:19px; }.builder,.summary { padding:21px; }.range-labels strong { font-size:36px; }.ticks span:nth-child(2),.ticks span:nth-child(4) { display:none; }.unlimited { grid-template-columns:1fr; gap:11px; }.unlimited strong { font-size:26px; }.quick-picks button { flex:1; }.hero p { font-size:13px; } }
     @media (max-width:520px) { .steps { grid-template-columns:1fr; } }
   </style>
 </head>
 <body class="rblx-shell-page rblx-tool-atmosphere">
-  <main class="page"><div class="wrap">
+  <main class="page" data-rblx-store-page="discord-bot"><div class="wrap">
     <header class="hero"><p class="eyebrow">RBLXTools Store</p><h1>One license. Your whole server.</h1><p>Use your license key to activate the RBLXTools bot in your Discord server.</p></header>
     <section class="bot-profile" aria-label="RBLXTools Bot profile">
       <div class="bot-profile-avatar"><img id="botProfileAvatar" src="./assets/rblxtools-logo.png" alt="RBLXTools Bot"></div>
@@ -113,7 +117,7 @@
       </div>
       </div>
     </section>
-    <section id="license-pricing-grid" class="store-grid" aria-label="Discord bot subscriptions" hidden>
+    <section id="license-pricing-grid" class="store-grid" aria-label="Discord bot licenses" hidden>
       <aside class="summary">
         <div class="license-plan-heading">
           <h2>Weekly</h2>
@@ -129,7 +133,6 @@
       <aside class="summary">
         <div class="license-plan-heading">
           <h2>Monthly</h2>
-          <span class="license-offer-label" id="license-badge-month" hidden>$2 off</span>
         </div>
         <div class="license-pricing">
           <s class="license-original-price" id="license-original-month" hidden></s>
@@ -142,7 +145,7 @@
       <aside class="summary">
         <div class="license-plan-heading">
           <h2>Annual</h2>
-          <span class="license-offer-label" id="license-badge-year" hidden>50% off</span>
+          <span class="license-offer-label" id="license-badge-year" hidden>50% off year one</span>
         </div>
         <div class="license-pricing">
           <s class="license-original-price" id="license-original-year" hidden></s>
@@ -152,12 +155,21 @@
         <p class="license-xp" id="license-xp-year" hidden></p>
         <a class="checkout" id="license-buy-year" hidden href="./checkout?item=discord-license&amp;billing=year">Try Now</a>
       </aside>
+      <aside class="summary">
+        <div class="license-plan-heading"><h2>Lifetime</h2></div>
+        <div class="license-pricing">
+          <p class="price"><span id="license-price-lifetime"></span><small id="license-period-lifetime"></small></p>
+          <p class="license-offer-details">One payment. No renewals.</p>
+        </div>
+        <p class="license-xp" id="license-xp-lifetime" hidden></p>
+        <a class="checkout" id="license-buy-lifetime" hidden href="./checkout?item=discord-license&amp;billing=lifetime">Buy lifetime</a>
+      </aside>
     </section>
     <p id="license-pricing-status" role="status" hidden></p>
     <section class="how">
       <h2>How licenses work</h2>
       <div class="steps">
-        <article class="step"><span>01</span><h3>Purchase a license</h3><p>Choose Weekly, Monthly, or Annual and complete checkout. Copy your key from the purchase confirmation or find it later in your Bot Dashboard.</p></article>
+        <article class="step"><span>01</span><h3>Purchase a license</h3><p>Choose Weekly, Monthly, Annual, or Lifetime and complete checkout. Copy your key from the purchase confirmation or find it later in your Bot Dashboard.</p></article>
         <article class="step"><span>02</span><h3>Invite the bot</h3><p>Select Add to Discord above and choose the server you want to connect. You’ll need the Manage Server permission.</p></article>
         <article class="step"><span>03</span><h3>Verify your license</h3><p>In that server, run <code>/verify license</code> and paste your purchased key into the license field.</p></article>
         <article class="step"><span>04</span><h3>Configure your server</h3><p>Open the <a href="/bot-dashboard">Bot Dashboard</a> to turn commands on or off and review server activity.</p></article>
@@ -167,76 +179,6 @@
     </section>
   </div></main>
 <script src="./global-shell.js?v=20261108-catalog-links-1"></script>
-  <script>
-    (function(){
-      var pricingHeaders = {};
-      try {
-        var pricingToken = localStorage.getItem('rblxtools_auth_token');
-        if (pricingToken) pricingHeaders.Authorization = 'Bearer ' + pricingToken;
-      } catch (_) {}
-      var pricingReady=fetch('/store/discord-bot-license-pricing', { credentials:'same-origin', headers:pricingHeaders, cache:'no-store' }).then(function(response) {
-        if (!response.ok) throw Error('Pricing is unavailable.');
-        return response.json();
-      }).then(function(prices) {
-        var money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-        ['week', 'month', 'year'].forEach(function(term) {
-          var price = prices[term];
-          var amount = document.getElementById('license-price-' + term);
-          var hasOffer = Boolean(price && Number.isInteger(price.firstPayment) && price.firstPayment < price.unitAmount);
-          amount.textContent = price ? money.format((hasOffer ? price.firstPayment : price.unitAmount) / 100) : 'Currently unavailable';
-          var offer = document.getElementById('license-offer-' + term);
-          var originalPrice = document.getElementById('license-original-' + term);
-          var badge = document.getElementById('license-badge-' + term);
-          offer.hidden = originalPrice.hidden = !hasOffer;
-          if (badge) badge.hidden = !hasOffer;
-          if (hasOffer) {
-            var regular = money.format(price.unitAmount / 100);
-            originalPrice.textContent = regular;
-            offer.textContent = 'First payment only, then ' + regular + ' ' + price.period + '.';
-          }
-          var xp = document.getElementById('license-xp-' + term);
-          xp.hidden = !price || !Number.isFinite(price.purchaseXp);
-          if (!xp.hidden) xp.textContent = '+' + price.purchaseXp.toLocaleString() + ' XP';
-          amount.classList.toggle('license-price-unavailable', !price);
-          document.getElementById('license-period-' + term).textContent = price && !hasOffer ? ' / ' + price.period.replace(/^every (?:1 )?/, '') : '';
-          document.getElementById('license-buy-' + term).hidden = !price;
-        });
-        document.getElementById('license-pricing-status').hidden = true;
-      }).catch(function() {
-        var status=document.getElementById('license-pricing-status');
-        status.textContent='Subscription prices are temporarily unavailable.';
-        status.hidden=false;
-      });
-      document.getElementById('manageBotBilling').addEventListener('click', async function () {
-        var button = this, status = document.getElementById('botBillingStatus');
-        var headers = { 'Content-Type': 'application/json' };
-        try {
-          var token = localStorage.getItem('rblxtools_auth_token');
-          if (token) headers.Authorization = 'Bearer ' + token;
-        } catch (_) {}
-        button.disabled = true;
-        button.textContent = 'Opening Stripe…';
-        status.textContent = '';
-        try {
-          var response = await fetch('/auth/create-portal-session', { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify({ returnTo: 'discord-bot' }) });
-          if (response.status === 401) {
-            location.assign('/login?next=' + encodeURIComponent('/discord-bot'));
-            return;
-          }
-          var result = await response.json();
-          if (!response.ok || !result.url) throw Error(result.error || 'Stripe billing is temporarily unavailable.');
-          location.assign(result.url);
-        } catch (error) {
-          status.textContent = error.message || 'Stripe billing is temporarily unavailable.';
-          button.disabled = false;
-          button.textContent = 'Manage your billing in Stripe';
-        }
-      });
-      var profileReady=fetch('/discord-bot/profile',{credentials:'same-origin'}).then(function(response){return response.ok?response.json():null;}).then(function(profile){if(!profile||!profile.ok)return;var avatar=document.getElementById('botProfileAvatar'),invite=document.getElementById('botProfileInvite'),name=document.getElementById('botProfileName');if(profile.avatarUrl)avatar.src=profile.avatarUrl;if(profile.name)name.innerHTML=String(profile.name).replace(/[&<>"']/g,function(character){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character];})+' <span class="bot-app">APP</span>';if(profile.inviteUrl)invite.href=profile.inviteUrl;else invite.hidden=true;}).catch(function(){});
-      var botPageReady = Promise.all([pricingReady,profileReady]);
-      if(window.RBLXToolsPageReady)window.RBLXToolsPageReady.until(botPageReady);
-      else (window.RBLXToolsPendingPages ||= []).push(botPageReady);
-    }());
-  </script>
+  <script src="/discord-bot-page.js?v=license-lifetime-1" data-rblx-store-entry></script>
 </body>
 </html>

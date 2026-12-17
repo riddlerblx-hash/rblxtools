@@ -61,7 +61,7 @@
     function showLicense(license){
       if(!license||!license.code)return;
       document.getElementById('licenseCode').value=license.code;
-      document.getElementById('licenseExpiry').textContent=license.expiresAt?'Active until '+new Date(license.expiresAt).toLocaleString():'';
+      document.getElementById('licenseExpiry').textContent=license.plan==='lifetime'?'Lifetime access · No expiration':license.expiresAt?'Active until '+new Date(license.expiresAt).toLocaleString():'';
       document.getElementById('licenseRenewal').hidden=!license.recurring;
       document.getElementById('licenseDetails').hidden=false;
       document.getElementById('return').href='./discord-bot';
