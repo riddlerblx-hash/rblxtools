@@ -5948,7 +5948,7 @@
       if (window.RBLXToolsStorePages?.[route]) return Promise.resolve();
       return new Promise(function (resolve, reject) {
         var script = document.createElement("script");
-        script.src = "/" + route + "-page.js" + (route === "discord-bot" ? "?v=license-lifetime-1" : "");
+        script.src = "/" + route + "-page.js" + (route === "discord-bot" ? "?v=instant-pricing-2" : "");
         script.onload = resolve;
         script.onerror = reject;
         document.head.appendChild(script);

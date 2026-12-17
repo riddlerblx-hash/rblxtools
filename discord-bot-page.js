@@ -5,7 +5,8 @@
         var pricingToken = localStorage.getItem('rblxtools_auth_token');
         if (pricingToken) pricingHeaders.Authorization = 'Bearer ' + pricingToken;
       } catch (_) {}
-      var pricingReady=fetch('/store/discord-bot-license-pricing', { credentials:'same-origin', headers:pricingHeaders, cache:'no-store', signal:signal }).then(function(response) {
+      // The HTML contains standard prices. Personalized offers and XP must not block navigation.
+      fetch('/store/discord-bot-license-pricing', { credentials:'same-origin', headers:pricingHeaders, cache:'no-store', signal:signal }).then(function(response) {
         if (!response.ok) throw Error('Pricing is unavailable.');
         return response.json();
       }).then(function(prices) {
@@ -40,7 +41,8 @@
       }).catch(function() {
         if (signal.aborted) return;
         var status=root.querySelector('#'+'license-pricing-status');
-        status.textContent='Subscription prices are temporarily unavailable.';
+        root.querySelector('#license-offer-year').hidden = true;
+        status.textContent='Showing standard prices. Checkout will confirm any eligible offers.';
         status.hidden=false;
       });
       root.querySelector('#'+'manageBotBilling').addEventListener('click', async function () {
@@ -69,8 +71,8 @@
           button.textContent = 'Manage your billing in Stripe';
         }
       });
-      var profileReady=fetch('/discord-bot/profile',{credentials:'same-origin',signal:signal}).then(function(response){return response.ok?response.json():null;}).then(function(profile){if(signal.aborted||!profile||!profile.ok)return;var avatar=root.querySelector('#'+'botProfileAvatar'),invite=root.querySelector('#'+'botProfileInvite'),name=root.querySelector('#'+'botProfileName');if(profile.avatarUrl)avatar.src=profile.avatarUrl;if(profile.name)name.innerHTML=String(profile.name).replace(/[&<>"']/g,function(character){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character];})+' <span class="bot-app">APP</span>';if(profile.inviteUrl)invite.href=profile.inviteUrl;else invite.hidden=true;}).catch(function(){});
-      return Promise.all([pricingReady,profileReady]);
+      fetch('/discord-bot/profile',{credentials:'same-origin',signal:signal}).then(function(response){return response.ok?response.json():null;}).then(function(profile){if(signal.aborted||!profile||!profile.ok)return;var avatar=root.querySelector('#'+'botProfileAvatar'),invite=root.querySelector('#'+'botProfileInvite'),name=root.querySelector('#'+'botProfileName');if(profile.avatarUrl)avatar.src=profile.avatarUrl;if(profile.name)name.innerHTML=String(profile.name).replace(/[&<>"']/g,function(character){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character];})+' <span class="bot-app">APP</span>';if(profile.inviteUrl)invite.href=profile.inviteUrl;else invite.hidden=true;}).catch(function(){});
+
   }
 
   const pages = window.RBLXToolsStorePages ||= {};
@@ -80,8 +82,6 @@
     initial.dataset.rblxStoreMounted = "true";
     const controller = new AbortController();
     initial.rblxStoreController = controller;
-    const ready = mount(initial, controller.signal);
-    if (window.RBLXToolsPageReady) window.RBLXToolsPageReady.until(ready);
-    else (window.RBLXToolsPendingPages ||= []).push(ready);
+    mount(initial, controller.signal);
   }
 })();

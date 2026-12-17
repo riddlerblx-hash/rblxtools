@@ -12182,11 +12182,11 @@ function checkoutUsesDiscordBotOffer(session, offer) {
     stripeId(discount.coupon || discount.source?.coupon) === offer.couponId);
 }
 
-async function getDiscordBotOfferHistory(user, customer) {
+async function getDiscordBotOfferHistory(user, customer, targetOffer) {
   const redeemed = new Set((await listDiscordBotLicenses()).filter((license) =>
     String(license.appUserId) === String(user.id)).map((license) => license.discordBotOffer).filter(Boolean));
   const sessions = new Map();
-  if (!customer) return { redeemed, sessions };
+  if (!customer || (targetOffer && redeemed.has(targetOffer.code))) return { redeemed, sessions };
   for await (const session of stripeClient.checkout.sessions.list({ customer, limit: 100 })) {
     if (String(session.metadata?.appUserId || session.client_reference_id || "") !== String(user.id)) continue;
     for (const offer of DISCORD_BOT_LICENSE_OFFERS) {
@@ -12194,12 +12194,29 @@ async function getDiscordBotOfferHistory(user, customer) {
       if (session.status === "complete" && session.payment_status === "paid") redeemed.add(offer.code);
       if (!sessions.has(offer.code)) sessions.set(offer.code, []);
       sessions.get(offer.code).push(session);
+      if (targetOffer && redeemed.has(targetOffer.code)) return { redeemed, sessions };
     }
   }
   return { redeemed, sessions };
 }
 
-async function getDiscordBotOfferQuote(plan, price, user, customer, history) {
+// Only cache public Stripe promotion configuration. Checkout always revalidates it.
+let annualDisplayPromotion;
+function loadAnnualDisplayPromotion() {
+  if (annualDisplayPromotion?.expiresAt > Date.now()) return annualDisplayPromotion.request;
+  const offer = DISCORD_BOT_LICENSE_PLANS.year.offer;
+  const request = stripeClient.promotionCodes.retrieve(offer.promotionId)
+    .then((promo) => loadStripeCheckoutPromotion(promo))
+    .catch((error) => {
+      if (annualDisplayPromotion?.request === request) annualDisplayPromotion = null;
+      console.warn("Could not load annual promotion:", error.message);
+      return null;
+    });
+  annualDisplayPromotion = { request, expiresAt: Date.now() + 30000 };
+  return request;
+}
+
+async function getDiscordBotOfferQuote(plan, price, user, customer, history, displayPromotion) {
   const { offer } = plan;
   if (!offer || !history || history.redeemed.has(offer.code)) return null;
   const previous = history.sessions.get(offer.code) || [];
@@ -12210,7 +12227,10 @@ async function getDiscordBotOfferQuote(plan, price, user, customer, history) {
   }
   let promotion;
   try {
-    promotion = await loadStripeCheckoutPromotion(await stripeClient.promotionCodes.retrieve(offer.promotionId));
+    promotion = displayPromotion === undefined
+      ? await loadStripeCheckoutPromotion(await stripeClient.promotionCodes.retrieve(offer.promotionId))
+      : await displayPromotion;
+    if (!promotion) return null;
   } catch (error) {
     if (error.statusCode === 404) return null;
     throw error;
@@ -12287,26 +12307,31 @@ app.get("/store/discord-bot-license-pricing", async (req, res) => {
   res.set("Cache-Control", "private, no-store");
   try {
     assertStripePortalConfigured();
+    // Start public product and promotion requests alongside account lookups.
+    const promotion = loadAnnualDisplayPromotion();
+    const catalog = Object.entries(DISCORD_BOT_LICENSE_PLANS).map(([term, plan]) => ({
+      term, plan, priceReady: getDiscordBotStripePrice(plan).catch((error) => {
+        console.warn("Discord bot price unavailable", term, error.message);
+        return null;
+      }),
+    }));
     const user = await getOptionalCommunityUser(req);
     const customer = user?.stripe_customer_id || "";
     const [membership, history] = user ? await Promise.all([
       resolveMembershipSnapshot(user),
-      getDiscordBotOfferHistory(user, customer).catch((error) => {
+      getDiscordBotOfferHistory(user, customer, DISCORD_BOT_LICENSE_PLANS.year.offer).catch((error) => {
         console.warn("Could not load Discord Bot offer history:", error.message);
         return null;
       }),
     ]) : [null, { redeemed: new Set(), sessions: new Map() }];
     const xpMultiplier = getPaidXpMultiplier(membership);
-    const prices = await Promise.all(Object.entries(DISCORD_BOT_LICENSE_PLANS).map(async ([term, plan]) => {
-      const price = await getDiscordBotStripePrice(plan).catch((error) => {
-        console.warn("Discord bot price unavailable", term, error.message);
-        return null;
-      });
+    const prices = await Promise.all(catalog.map(async ({ term, plan, priceReady }) => {
+      const price = await priceReady;
       if (!price?.active || (plan.interval && !price.recurring) || !Number.isInteger(price.unit_amount) || price.currency !== "usd") {
         return [term, null];
       }
       const period = getDiscordBotLicensePeriod(price);
-      const quote = plan.offer?.automatic === false ? null : await getDiscordBotOfferQuote(plan, price, user || { id: "" }, customer, history).catch((error) => {
+      const quote = term !== "year" ? null : await getDiscordBotOfferQuote(plan, price, user || { id: "" }, customer, history, promotion).catch((error) => {
         console.warn("Could not verify Discord Bot offer:", error.message);
         return null;
       });
