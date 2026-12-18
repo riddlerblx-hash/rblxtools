@@ -205,9 +205,6 @@ body.rblx-home-page .home-grid-top > .plus-card:not([data-rblx-promo-ready]) {
   .rblx-header-center { min-width: 0; overflow: visible; }
   .rblx-header-nav { min-width: 0; overflow: visible; }
   .rblx-header-search { flex: 1 1 190px; min-width: 130px; }
-  /* Guests only have one header action, so a flexing search used to consume
-     nearly the whole row. Keep it intentionally normal-sized until sign-in. */
-  .rblx-shell-header:has(#rblxShellAuth.is-guest) .rblx-header-search { flex: 0 0 clamp(220px, 18vw, 320px); min-width:220px; max-width:320px; }
 }
 
 /* Clothing and UGC live in the persistent left navigation, so keep the
@@ -508,10 +505,10 @@ body.rblx-home-page .home-grid-top > .plus-card:not([data-rblx-promo-ready]) {
    header control. The full value is available as its accessible tooltip. */
 .rblx-shell-profile-xp { display:block; width:100%; margin-top:3px; }
 .rblx-shell-profile-xp-track { display:block; width:100%; height:3px; overflow:hidden; border-radius:999px; background:rgba(224,231,255,.2); box-shadow:inset 0 1px 2px rgba(0,0,0,.3); }
-.rblx-shell-profile-xp-track i { display:block; height:100%; min-width:3px; border-radius:inherit; background:linear-gradient(90deg,#63d6ff,#9477ff 54%,#ff6c91); box-shadow:0 0 7px rgba(113,213,255,.55); }
+.rblx-shell-profile-xp-track i { display:block; height:100%; min-width:3px; border-radius:inherit; background:#4ca9ff; box-shadow:0 0 7px rgba(76,169,255,.55); }
 .rblx-shell-profile-card.is-plus .rblx-shell-profile-xp-track { background:rgba(255,255,255,.28); }
 .rblx-shell-profile-card.is-pro .rblx-shell-profile-xp-track { background:rgba(255,239,173,.25); }
-.rblx-shell-profile-card.is-pro .rblx-shell-profile-xp-track i { background:linear-gradient(90deg,#ffe496,#fff7cf,#e9a62e); box-shadow:0 0 7px rgba(255,211,88,.62); }
+
 
 .rblx-shell-profile-card-arrow {
   width: 18px;
@@ -6309,3 +6306,25 @@ html body .rblx-header-search > input#rblxHeaderSearchInput, html body .rblx-hea
 .rblx-shell-auth-modal { max-height: calc(100dvh - 40px); overflow-y: auto; }
 .rblx-shell-auth-form { gap: 10px; }
 .rblx-shell-auth-field input { min-height: 43px; }
+
+/* Shared favorite controls, tool actions and guest quests. */
+.rblx-tool-heading-row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.rblx-tool-heading-row > :is(h1,h2,h3) { flex:1 1 auto; min-width:0; }
+.rblx-tool-actions { display:flex; flex:0 0 auto; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:7px; margin-left:auto; }
+.rblx-tool-bookmark, #rblxToolActions .tool-report-trigger { display:inline-flex !important; align-items:center; justify-content:center; flex:0 0 auto; width:auto !important; min-width:0; min-height:34px; margin:0 !important; padding:7px 12px !important; border:1px solid color-mix(in srgb,var(--rblx-theme-accent,#609edc) 65%,transparent) !important; border-radius:9px !important; color:#f4f8ff !important; background:color-mix(in srgb,var(--rblx-theme-surface,#172840) 90%,var(--rblx-theme-accent,#609edc)) !important; font:800 12px/1.2 Arial,sans-serif !important; cursor:pointer; white-space:nowrap; }
+.rblx-tool-bookmark:hover, #rblxToolActions .tool-report-trigger:hover { background:color-mix(in srgb,var(--rblx-theme-surface,#172840) 65%,var(--rblx-theme-accent,#609edc)) !important; }
+.rblx-tool-bookmark[aria-pressed="true"] { color:#ffd67e !important; border-color:#ffd67e !important; }
+#rblxToolActions .tool-report-trigger { border-color:#e77983 !important; color:#ffc2c8 !important; }
+.rblx-home-tool-favorite-wrap { display:grid; position:relative; min-width:0; }
+.rblx-home-tool-favorite-wrap > .tool-card { width:100%; min-width:0; height:100%; }
+.rblx-home-tool-favorite-wrap .tool-action-btn { width:calc(100% - 62px) !important; }
+.rblx-home-tool-favorite-wrap > .rblx-tool-bookmark { position:absolute; z-index:3; bottom:20px; right:20px; width:54px !important; height:54px; font-size:25px !important; }
+.rblx-shell-quests-panel.is-guest { display:grid; place-items:center; flex:1 1 auto; }
+.rblx-shell-quests-guest { width:100%; padding:14px; text-align:center; color:var(--shell-muted,#b7c8df); }
+.rblx-shell-quests-guest strong { color:#f4f8ff; font-size:15px; }
+.rblx-shell-quests-guest p { font-size:12px; line-height:1.5; margin:8px 0 15px; }
+.rblx-shell-quests-guest a { display:inline-flex; padding:9px 15px; border:1px solid var(--rblx-theme-accent,#5dabff); border-radius:9px; background:color-mix(in srgb,var(--rblx-theme-accent,#5dabff) 15%,transparent); color:#fff; font:800 12px Arial,sans-serif; text-decoration:none; }
+.ugc-control-head:has(#rblxToolActions){flex-wrap:wrap;}
+@media(max-width:600px){.rblx-tool-heading-row{align-items:center}.rblx-tool-actions{max-width:100%;}}
+
+.rblx-tool-actions-studio { position:absolute; top:12px; right:16px; z-index:5; }

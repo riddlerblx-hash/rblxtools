@@ -1869,7 +1869,7 @@
         }
 
         try {
-          const premiumResponse = await fetch(API_BASE_ROOT + "/auth/premium-status", {
+          const premiumResponse = await fetch(API_BASE_ROOT + "/auth/session", {
             method: "GET",
             credentials: "include",
             cache: "no-store",
@@ -1878,7 +1878,7 @@
 
           if (premiumResponse.ok) {
             const premiumPayload = await premiumResponse.json().catch(() => null);
-            const hasPlus = hasPlusFromPayload(premiumPayload);
+            const hasPlus = hasPlusFromPayload(premiumPayload) || hasPlusFromPayload(premiumPayload && premiumPayload.user);
             writeCachedPlusStatus(hasPlus);
             return hasPlus ? { ok: true } : { ok: false, reason: "plus" };
           }

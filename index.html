@@ -1650,19 +1650,10 @@
 
       async function resolvePlusOwnership() {
         try {
-          const meResponse = await fetch(API_BASE + "/auth/me", {
-            method: "GET", credentials: "include"
+          const response = await fetch(API_BASE + "/auth/session", {
+            method: "GET", credentials: "include", cache: "no-store"
           });
-
-          if (meResponse.ok) {
-            const payload = await meResponse.json().catch(function () { return null; });
-            if (hasPlusFromPayload(payload)) return true;
-          }
-
-          const premiumResponse = await fetch(API_BASE + "/auth/premium-status", {
-            method: "GET", credentials: "include"
-          });
-          return premiumResponse.ok && hasPlusFromPayload(await premiumResponse.json().catch(function () { return null; }));
+          return response.ok && hasPlusFromPayload(await response.json().catch(function () { return null; }));
         } catch (_error) {
           return false;
         }
@@ -1703,6 +1694,7 @@
       });
 
 
+      window.addEventListener("rblxtools-membership-updated", function (event) { ownsPlus = ["plus", "pro"].includes(event.detail?.plan); updatePlusUi(); });
       resolvePlusOwnership().then(function (result) {
         ownsPlus = result === true;
         updatePlusUi();

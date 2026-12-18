@@ -8670,6 +8670,8 @@ app.post("/referrals/request-payout", async (req, res) => {
 });
 
 app.post("/auth/signup", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-LiteSpeed-Cache-Control", "no-cache");
   try {
     assertAuthStorageConfigured();
 
@@ -8700,7 +8702,7 @@ app.post("/auth/signup", async (req, res) => {
         return res.json({
           ok: true,
           token,
-          user: await buildResolvedPublicUser(freshUser),
+          user: buildPublicUser(freshUser),
           recoveredSignup: true,
         });
       }
@@ -8715,7 +8717,7 @@ app.post("/auth/signup", async (req, res) => {
     return res.status(201).json({
       ok: true,
       token,
-      user: await buildResolvedPublicUser(createdUser),
+      user: buildPublicUser(createdUser),
     });
   } catch (error) {
     console.error("POST /auth/signup failed:", error.message);
@@ -8726,6 +8728,8 @@ app.post("/auth/signup", async (req, res) => {
 });
 
 app.post("/auth/login", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-LiteSpeed-Cache-Control", "no-cache");
   try {
     assertAuthStorageConfigured();
 
@@ -8750,7 +8754,7 @@ app.post("/auth/login", async (req, res) => {
     return res.json({
       ok: true,
       token,
-      user: await buildResolvedPublicUser(freshUser),
+      user: buildPublicUser(freshUser),
     });
   } catch (error) {
     console.error("POST /auth/login failed:", error.message);
@@ -8761,6 +8765,8 @@ app.post("/auth/login", async (req, res) => {
 });
 
 app.post("/auth/google", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-LiteSpeed-Cache-Control", "no-cache");
   try {
     assertAuthStorageConfigured();
 
@@ -8788,7 +8794,7 @@ app.post("/auth/google", async (req, res) => {
     return res.json({
       ok: true,
       token,
-      user: await buildResolvedPublicUser(freshUser),
+      user: buildPublicUser(freshUser),
       authProvider: "google",
     });
   } catch (error) {
@@ -8846,7 +8852,7 @@ app.get("/auth/me", async (req, res) => {
       botInviteUrl,
     });
   } catch (error) {
-    if (error.statusCode === 401 || error.statusCode === 403) clearAuthCookie(req, res);
+    // An older guest request can finish after sign-in. Only explicit logout clears the cookie.
     return res.status(error.statusCode || 500).json({
       error: error.message || "Could not load the current user.",
     });
@@ -8955,6 +8961,10 @@ app.get("/auth/device-status", async (req, res) => {
 });
 
 app.get("/auth/premium-status", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private, max-age=0, must-revalidate");
+  res.setHeader("Surrogate-Control", "no-store");
+  res.setHeader("X-LiteSpeed-Cache-Control", "no-cache");
+  res.setHeader("Vary", "Cookie, Authorization");
   try {
     const user = await requireAuthenticatedUser(req);
     const membership = await resolveMembershipSnapshot(user);
@@ -10620,7 +10630,7 @@ app.get("/auth/session", async (req, res) => {
       return sendStripeCheckoutConfig(req, res);
     }
     const user = await requireAuthenticatedUser(req);
-    return res.json({ ok: true, user: buildPublicUser(user) });
+    return res.json({ ok: true, user: buildPublicUser(user), chatToken: createAuthToken(user) });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not load the current session." });
   }

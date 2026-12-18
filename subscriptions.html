@@ -1990,7 +1990,7 @@
 
       function getToken() {
         try {
-          return localStorage.getItem(TOKEN_KEY) || "";
+          return window.RBLXToolsAuth?.getSessionToken?.() || localStorage.getItem(TOKEN_KEY) || "";
         } catch (_error) {
           return "";
         }
@@ -2085,7 +2085,7 @@
         if (token) return token;
         // A valid HttpOnly cookie is enough for checkout even when localStorage was cleared.
         try {
-          var response = await fetch(API_BASE + "/auth/me", { method: "GET", credentials: "include" });
+          var response = await fetch(API_BASE + "/auth/session", { method: "GET", credentials: "include", cache: "no-store" });
           return response.ok ? "" : null;
         } catch (_error) {
           return null;
@@ -2163,42 +2163,15 @@
       }
 
       async function detectPlanState() {
-        var token = getToken();
-        if (!token) {
-          applyPlanState("guest");
-          return;
-        }
-
         try {
-          var premiumResponse = await fetch(API_BASE + "/auth/premium-status", {
-            method: "GET", credentials: "include"
+          var response = await fetch(API_BASE + "/auth/session", {
+            method: "GET", credentials: "include", cache: "no-store"
           });
-
-          if (premiumResponse.ok) {
-            var premiumPayload = await premiumResponse.json().catch(function () { return null; });
-            if (hasPlusFromPayload(premiumPayload)) {
-              applyPlanState(String(premiumPayload.plan || "plus").toLowerCase() === "pro" ? "pro" : "plus");
-              return;
-            }
-          } else if (premiumResponse.status === 401 || premiumResponse.status === 403) {
-            applyPlanState("guest");
-            return;
-          }
-
-          var response = await fetch(API_BASE + "/auth/me", {
-            method: "GET", credentials: "include"
-          });
-
-          if (!response.ok) {
-            applyPlanState("guest");
-            return;
-          }
-
+          if (!response.ok) { applyPlanState("guest"); return; }
           var payload = await response.json().catch(function () { return null; });
-          applyPlanState(hasPlusFromPayload(payload) ? (String((payload.user || payload).plan || "plus").toLowerCase() === "pro" ? "pro" : "plus") : "free");
-        } catch (_error) {
-          applyPlanState("guest");
-        }
+          if (!payload?.user?.id) { applyPlanState("guest"); return; }
+          applyPlanState(hasPlusFromPayload(payload) ? (String(payload.user.plan || "plus").toLowerCase() === "pro" ? "pro" : "plus") : "free");
+        } catch (_error) { applyPlanState("guest"); }
       }
 
       async function startCheckout() {
@@ -2327,6 +2300,7 @@
 
       var pricingReady = loadMembershipPricing();
       window.RBLXToolsPageReady ? window.RBLXToolsPageReady.until(pricingReady) : (window.RBLXToolsPendingPages ||= []).push(pricingReady);
+      window.addEventListener("rblxtools-membership-updated", function (event) { if (event.detail?.plan) applyPlanState(event.detail.plan); });
       detectPlanState();
     }());
   </script>

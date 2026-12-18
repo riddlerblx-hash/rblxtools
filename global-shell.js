@@ -483,7 +483,9 @@
     notificationsForUserId: "",
     communityVisitReadAttempt: "",
     renderedCommunityUnreadCount: null,
-    authResolved: false
+    authResolved: false,
+    authGeneration: 0,
+    sessionCheckPromise: null
   };
 
   window.__rblxShellState = shellState;
@@ -1275,7 +1277,7 @@
   }
 
   function getToken() {
-    try { return localStorage.getItem(TOKEN_KEY) || ""; }
+    try { return shellState.chatAuthToken || sessionStorage.getItem(ACTIVE_SESSION_TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || ""; }
     catch (_error) { return ""; }
   }
 
@@ -1572,14 +1574,14 @@
 
   function setChatAuthToken(token) {
     var nextToken = String(token || "").trim();
-    if (shellState.chatAuthToken === nextToken) return;
+    var changed = shellState.chatAuthToken !== nextToken;
     shellState.chatAuthToken = nextToken;
     try {
       if (nextToken) sessionStorage.setItem(ACTIVE_SESSION_TOKEN_KEY, nextToken);
       else sessionStorage.removeItem(ACTIVE_SESSION_TOKEN_KEY);
     } catch (_error) {
     }
-    if (shellState.socket && shellState.socketReady) {
+    if (changed && shellState.socket && shellState.socketReady) {
       shellState.socket.emit("join-room", getSocketJoinPayload());
     }
   }
@@ -2212,10 +2214,28 @@
     return String(path || "").split("?")[0].split("#")[0].toLowerCase();
   }
 
+  var bookmarkTools = {
+    "/template-downloader": "Clothing", "/template-background-changer": "Background Changer",
+    "/ugc-downloader": "UGC", "/media-downloader": "Media", "/audio-downloader": "Audio",
+    "/robux-calculator": "Robux Calculator", "/animation-spoofer": "Animations",
+    "/ugc-ai": "AI UGC Studio", "/ai-media": "AI Thumbnail Studio", "/ai-clothing-studio": "AI Clothing Studio"
+  };
+
+  function canonicalBookmarkPath(value) {
+    var pathname;
+    try { var url = new URL(value, location.origin + "/"); if (url.origin !== location.origin) return ""; pathname = url.pathname.toLowerCase().replace(/\.html$/, "").replace(/\/+$/, ""); } catch (_error) { return ""; }
+    var aliases = { "/clothing": "/template-downloader", "/background-changer": "/template-background-changer", "/ugc": "/ugc-downloader", "/media": "/media-downloader", "/audio": "/audio-downloader", "/animations": "/animation-spoofer", "/ai-ugc": "/ugc-ai", "/ai-ugc-studio": "/ugc-ai", "/ai-ugc/index": "/ugc-ai", "/ugc-ai/index": "/ugc-ai", "/thumbnail-ai": "/ai-media", "/thumbnail-ai/index": "/ai-media", "/ai-thumbnail-studio": "/ai-media", "/ai-media/index": "/ai-media", "/ai-clothing-templates": "/ai-clothing-studio" };
+    var tool = aliases[pathname] || pathname;
+    return bookmarkTools[tool] ? tool : "";
+  }
+
   function readToolBookmarks() {
     try {
       var saved = JSON.parse(localStorage.getItem("rblxtools-bookmarked-tools") || "{}");
-      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+      var normalized = {};
+      Object.keys(saved).forEach(function (key) { var tool = canonicalBookmarkPath(key); if (tool) normalized[tool] = bookmarkTools[tool]; });
+      return normalized;
     } catch (_error) { return {}; }
   }
 
@@ -2224,12 +2244,12 @@
     if (!nav) return;
     var group = nav.querySelector("[data-shell-tool-bookmarks]");
     if (group) group.remove();
-    var items = Object.entries(readToolBookmarks()).filter(function (item) { return /^\/[a-z0-9-]+$/.test(item[0]); });
+    var items = Object.entries(readToolBookmarks());
     if (!items.length) return;
     group = document.createElement("section");
     group.className = "rblx-shell-nav-group";
     group.dataset.shellToolBookmarks = "";
-    group.innerHTML = '<h3 class="rblx-shell-nav-group-title">Bookmarked Tools</h3>' + items.map(function (item) {
+    group.innerHTML = '<h3 class="rblx-shell-nav-group-title">Favorite Tools</h3>' + items.map(function (item) {
       return '<a class="rblx-shell-nav-link" href="' + item[0] + '"><span>' + escapeHtml(item[1]) + "</span></a>";
     }).join("");
     nav.prepend(group);
@@ -2465,6 +2485,8 @@
       await fetch(API_BASE + "/auth/logout", { method: "POST", credentials: "include" });
     } catch (_error) {
     }
+    shellState.authGeneration += 1;
+    shellState.sessionCheckPromise = null;
     clearLegacyAuthTokenCache();
     setChatAuthToken("");
     saveCachedAuthUser(null);
@@ -3616,27 +3638,84 @@
     });
   }
 
-  function mountToolBookmark(after) {
-    var tool = location.pathname.replace(/\.html$/i, "").replace(/\/$/, "");
+  function updateToolBookmarkButton(button, href) {
+    var tool = canonicalBookmarkPath(href);
+    if (!tool) return;
+    var saved = Boolean(readToolBookmarks()[tool]);
+    button.dataset.bookmarkTool = tool;
+    button.setAttribute("aria-pressed", String(saved));
+    button.setAttribute("aria-label", (saved ? "Remove from favorites: " : "Favorite ") + bookmarkTools[tool]);
+    button.title = button.getAttribute("aria-label");
+    button.textContent = button.classList.contains("is-icon") ? (saved ? "★" : "☆") : (saved ? "★ Favorited" : "☆ Favorite");
+  }
+
+  function createToolBookmark(href, iconOnly) {
     var button = document.createElement("button");
     button.type = "button";
-    button.className = "mini-btn";
-    function show(saved) {
-      button.textContent = saved ? "Bookmarked" : "Bookmark tool";
-      button.setAttribute("aria-pressed", String(saved));
-    }
-    show(Boolean(readToolBookmarks()[tool]));
+    button.className = "rblx-tool-bookmark" + (iconOnly ? " is-icon" : "");
+    updateToolBookmarkButton(button, href);
     button.addEventListener("click", function () {
+      var tool = button.dataset.bookmarkTool;
+      if (!tool) return;
       var bookmarks = readToolBookmarks();
       var saving = !bookmarks[tool];
-      if (saving) bookmarks[tool] = document.title.split("|")[0].trim();
+      if (saving) bookmarks[tool] = bookmarkTools[tool];
       else delete bookmarks[tool];
       try { localStorage.setItem("rblxtools-bookmarked-tools", JSON.stringify(bookmarks)); } catch (_error) { return; }
-      show(saving);
+      document.querySelectorAll("[data-bookmark-tool]").forEach(function (control) {
+        updateToolBookmarkButton(control, control.dataset.bookmarkTool);
+      });
       renderToolBookmarks();
       if (saving) trackQuestActivity("tool_bookmark", { tool: tool });
     });
-    after.insertAdjacentElement("afterend", button);
+    return button;
+  }
+
+  function initToolBookmarkControls() {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initToolBookmarkControls, { once: true });
+      return;
+    }
+    document.querySelectorAll("#tools-section a.tool-card, .tool-category a.tool-card").forEach(function (card) {
+      var tool = canonicalBookmarkPath(card.getAttribute("href"));
+      if (!tool || card.parentElement.classList.contains("rblx-home-tool-favorite-wrap")) return;
+      var wrapper = document.createElement("div");
+      wrapper.className = "rblx-home-tool-favorite-wrap";
+      card.parentNode.insertBefore(wrapper, card);
+      wrapper.appendChild(card);
+      wrapper.appendChild(createToolBookmark(tool, true));
+    });
+    var tool = canonicalBookmarkPath(location.pathname);
+    if (!tool || document.getElementById("rblxToolActions")) return;
+    var heading = document.querySelector("#rblxShellPage .tool-card-title, #roblox-ugc-title, #rblx-hub-title");
+    if (tool === "/ugc-ai") heading = document.querySelector(".ugc-left .ugc-control-head");
+    if (!heading || !heading.getClientRects().length) heading = document.querySelector("#rblxShellPage main h1, #rblxShellPage h1");
+    if (!heading) return;
+    var actions = document.createElement("div");
+    actions.id = "rblxToolActions";
+    actions.className = "rblx-tool-actions";
+    actions.dataset.toolName = document.body.dataset.toolReport || bookmarkTools[tool];
+    actions.appendChild(createToolBookmark(tool, false));
+    var studioScreen = tool === "/ai-media" ? document.querySelector("#rblxShellPage main.screen") : null;
+    if (studioScreen) {
+      actions.classList.add("rblx-tool-actions-studio");
+      studioScreen.prepend(actions);
+    } else if (heading.classList.contains("ugc-control-head")) {
+      heading.appendChild(actions);
+    } else {
+      var row = document.createElement("div");
+      row.className = "rblx-tool-heading-row";
+      heading.parentNode.insertBefore(row, heading);
+      row.appendChild(heading);
+      row.appendChild(actions);
+    }
+    var report = document.querySelector(".tool-report-trigger");
+    if (report) actions.appendChild(report);
+    else if (!document.querySelector('script[src*="tool-report.js"]')) {
+      var reportScript = document.createElement("script");
+      reportScript.src = "/tool-report.js?v=20261216-favorite-actions";
+      document.body.appendChild(reportScript);
+    }
   }
 
   function initHeaderSearch() {
@@ -4009,6 +4088,9 @@
 
   function finishAuthSuccess(result, successMessage) {
     var user = result && result.user ? result.user : null;
+    shellState.authGeneration += 1;
+    shellState.sessionCheckPromise = null;
+    shellState.authResolved = true;
     setChatAuthToken(result && result.token ? result.token : "");
     saveCachedAuthUser(user);
     writeCachedPlusStatus(hasPlusFromPayload(result) || hasPlusFromPayload(user));
@@ -4020,7 +4102,8 @@
     }
     dispatchMembershipUpdate({
       user: user || {},
-      plan: hasPlusFromPayload(result) || hasPlusFromPayload(user) ? "plus" : "free"
+      plan: getMembershipPlan(result, user, hasPlusFromPayload(result) || hasPlusFromPayload(user)),
+      premiumActive: hasPlusFromPayload(result) || hasPlusFromPayload(user)
     });
     window.setTimeout(function () {
       var destination = getSafeAuthReturnUrl(shellState.authReturnUrl);
@@ -5594,9 +5677,14 @@
     refreshCurrentProfile();
     syncChatIdentity();
     if (shellState.socket && shellState.socketReady) shellState.socket.emit("join-room", getSocketJoinPayload());
-    auth.innerHTML = buildAuthMarkup().replace('<div class="rblx-shell-auth" id="rblxShellAuth">', "").replace(/<\/div>$/, "");
+    var authContent = document.createElement("template");
+    authContent.innerHTML = buildAuthMarkup();
+    var nextAuth = authContent.content.firstElementChild;
+    auth.className = nextAuth.className;
+    auth.replaceChildren.apply(auth, Array.from(nextAuth.childNodes));
     bindDailyStreakTrigger();
     if (state.loggedIn) {
+      refreshMemberRewards();
       var questPath = String(window.location.pathname || "/").replace(/\.html$/i, "") || "/";
       fetch(API_BASE + "/api/rewards/explore", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", Authorization: "Bearer " + getToken() }, body: JSON.stringify({ path: questPath }) }).catch(function () {});
       fetch(API_BASE + "/referrals/me", { credentials: "include", headers: { Authorization: "Bearer " + getToken() } })
@@ -5665,7 +5753,7 @@
 
   function buildUserStateFromPayload(payload, moderationOverride) {
     var user = payload && payload.user ? payload.user : payload;
-    if (!user || typeof user !== "object") return null;
+    if (!user || typeof user !== "object" || !user.id) return null;
 
     var plus = hasPlusFromPayload(payload) || hasPlusFromPayload(user);
     var displayName = getPreferredUserName(user, payload);
@@ -5689,6 +5777,14 @@
 
   async function refreshMembershipStateFromServer() {
     if (shellState.membershipRefreshInFlight) return;
+    if (!shellState.currentUser?.loggedIn) {
+      var sessionState = await resolveUserState();
+      if (!sessionState.loggedIn) return;
+      updateAuthUi(sessionState);
+      dispatchMembershipUpdate({ user: getCachedAuthUser(), plan: sessionState.plan, premiumActive: ["plus", "pro"].includes(sessionState.plan) });
+      return refreshMembershipStateFromServer();
+    }
+    var generation = shellState.authGeneration;
     shellState.membershipRefreshInFlight = true;
     try {
       var response = await fetch(API_BASE + "/auth/me", {
@@ -5699,8 +5795,10 @@
           "X-RBLX-Device-Id": shellState.deviceId || getDeviceId()
         }
       });
+      if (generation !== shellState.authGeneration) return;
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
+          setChatAuthToken("");
           clearLegacyAuthTokenCache();
           saveCachedAuthUser(null);
           clearVerifiedSessionSnapshot();
@@ -5709,6 +5807,7 @@
         return;
       }
       var payload = await response.json().catch(function () { return null; });
+      if (generation !== shellState.authGeneration) return;
       if (payload && payload.user) {
         if (!shellState.chatAuthToken && payload.chatToken) setChatAuthToken(payload.chatToken);
         applyMembershipPayload(payload);
@@ -5721,8 +5820,6 @@
 
   function initMembershipRefresh() {
     if (shellState.membershipRefreshTimer) return;
-    refreshMembershipStateFromServer();
-    refreshRenewalNoticeFromServer();
     shellState.membershipRefreshTimer = window.setInterval(function () { refreshMembershipStateFromServer(); refreshRenewalNoticeFromServer(); }, 30000);
     window.addEventListener("focus", function () { refreshMembershipStateFromServer(); refreshRenewalNoticeFromServer(); });
     document.addEventListener("visibilitychange", function () {
@@ -5733,7 +5830,7 @@
   function applyMembershipPayload(payload) {
     var nextState = buildUserStateFromPayload(payload, null);
     if (!nextState) return;
-    if (shellState.currentUser && shellState.currentUser.userId && nextState.userId && String(shellState.currentUser.userId) !== String(nextState.userId)) {
+    if (shellState.currentUser?.loggedIn && shellState.currentUser.userId && nextState.userId && String(shellState.currentUser.userId) !== String(nextState.userId)) {
       return;
     }
 
@@ -5799,84 +5896,44 @@
     };
   }
 
-  async function resolveUserState() {
-    var cachedUser = getCachedAuthUser();
-    var displayName = "";
-    var plus = false;
-    var membershipPlan = "";
-
-    try {
-      var premiumResponse = await fetch(API_BASE + "/auth/premium-status", {
-        method: "GET",
-        credentials: "include"
-      });
-      if (premiumResponse.ok) {
-        var premiumPayload = await premiumResponse.json().catch(function () { return null; });
-        plus = hasPlusFromPayload(premiumPayload);
-        membershipPlan = getMembershipPlan(premiumPayload, premiumPayload, plus);
-      }
-    } catch (_error) {}
-
-    var response;
-    try {
-      response = await fetch(API_BASE + "/auth/me", {
-        method: "GET",
-        credentials: "include",
-        cache: "no-store",
-        headers: {
-          "X-RBLX-Device-Id": shellState.deviceId || getDeviceId()
+  function resolveUserState() {
+    if (shellState.sessionCheckPromise) return shellState.sessionCheckPromise;
+    var generation = shellState.authGeneration;
+    var request = (async function () {
+      try {
+        var response = await fetch(API_BASE + "/auth/session?verify=" + Date.now(), {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          headers: { "X-RBLX-Device-Id": shellState.deviceId || getDeviceId() }
+        });
+        if (generation !== shellState.authGeneration) return getImmediateUserState();
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            setChatAuthToken("");
+            clearLegacyAuthTokenCache();
+            saveCachedAuthUser(null);
+            clearVerifiedSessionSnapshot();
+          }
+          return getImmediateUserState();
         }
-      });
-
-    } catch (_networkError) {
-      // Keep the last verified session rendered while a request is delayed or
-      // temporarily fails. The next background refresh will reconcile it.
-      return getImmediateUserState();
-    }
-
-    if (!response.ok) {
-      // Only the server explicitly rejecting the session is a real logout.
-      if (response.status === 401 || response.status === 403) {
-        clearLegacyAuthTokenCache();
-        saveCachedAuthUser(null);
-        clearVerifiedSessionSnapshot();
+        var payload = await response.json();
+        if (generation !== shellState.authGeneration) return getImmediateUserState();
+        var state = buildUserStateFromPayload(payload);
+        if (!state) return getImmediateUserState();
+        if (payload.chatToken) setChatAuthToken(payload.chatToken);
+        saveCachedAuthUser(payload.user);
+        writeCachedPlusStatus(state.plan === "plus" || state.plan === "pro");
+        return state;
+      } catch (_error) {
+        return getImmediateUserState();
       }
-      return getImmediateUserState();
-    }
-
-    try {
-      var payload = await response.json().catch(function () { return null; });
-      var user = payload && payload.user ? payload.user : payload;
-      if (!user || typeof user !== "object") return getImmediateUserState();
-      if (!shellState.chatAuthToken && payload && payload.chatToken) setChatAuthToken(payload.chatToken);
-      var userForCache = user;
-      if (shellState.isAdmin && shellState.verifiedAdminUserId && String(user.id || "") === shellState.verifiedAdminUserId && !user.isAdmin) {
-        userForCache = Object.assign({}, user, { isAdmin: true });
-      }
-      saveCachedAuthUser(userForCache);
-      displayName = getPreferredUserName(user, payload);
-      plus = plus || hasPlusFromPayload(payload) || hasPlusFromPayload(user);
-      membershipPlan = getMembershipPlan(payload, user, plus) === "pro" ? "pro" : (membershipPlan === "pro" ? "pro" : (plus ? "plus" : "free"));
-      // The auth payload may omit billing flags, so retain the premium-status result.
-      writeCachedPlusStatus(plus);
-      return {
-        loggedIn: true,
-        plan: membershipPlan,
-        message: getMembershipMessage(membershipPlan, displayName),
-        userId: user && user.id ? String(user.id) : "",
-        username: user && user.username ? String(user.username) : "",
-        displayName: displayName,
-        email: user && user.email ? String(user.email) : "",
-        aiTokens: user && user.aiTokens != null ? Number(user.aiTokens) : null,
-        rewardPoints: user && user.rewardPoints != null ? Number(user.rewardPoints) : null,
-        rewardsRank: user && user.rewardsRank ? user.rewardsRank : null,
-        lifetimeXp: user && user.lifetimeXp != null ? Number(user.lifetimeXp) : null,
-        isAdmin: Boolean(user && user.isAdmin),
-        moderation: payload && payload.moderation ? payload.moderation : null
-      };
-    } catch (_payloadError) {
-      return getImmediateUserState();
-    }
+    })();
+    shellState.sessionCheckPromise = request;
+    request.finally(function () {
+      if (shellState.sessionCheckPromise === request) shellState.sessionCheckPromise = null;
+    });
+    return request;
   }
 
   function loadPublicModerationState() {
@@ -6547,7 +6604,8 @@
     }
     if (showcaseViewport.dataset.sharedShowcaseBound === "true") return;
     showcaseViewport.dataset.sharedShowcaseBound = "true";
-    mountToolBookmark(openTool);
+    var slideBookmark = createToolBookmark("", false);
+    openTool.insertAdjacentElement("afterend", slideBookmark);
 
     var SHOWCASE_INTERVAL_MS = window.matchMedia && window.matchMedia("(max-width: 820px)").matches ? 30000 : 45000;
     var activeToolIndex = 0;
@@ -6589,6 +6647,7 @@
 
     function renderToolSlide() {
       var tool = toolsData[activeToolIndex];
+      updateToolBookmarkButton(slideBookmark, tool.href);
       slidePills.innerHTML = '';
       slideName.textContent = tool.name;
       slideDesc.textContent = tool.desc;
@@ -7512,14 +7571,17 @@
     var userId = shellState.currentUser?.loggedIn ? shellState.currentUser.userId : "";
     if (!panel) return;
     if (!userId) {
-      panel.replaceChildren();
+      panel.classList.add("is-guest");
+      panel.innerHTML = '<div class="rblx-shell-quests-guest"><strong>Unlock your quests</strong><p>Sign up or log in to earn XP and discover rewards.</p><a href="./login">Get started</a></div>';
+      panel.rblxQuestMarkup = "";
       delete panel.dataset.questUser;
       delete panel.dataset.loading;
       delete panel.dataset.questLoadedAt;
       return;
     }
+    panel.classList.remove("is-guest");
     if (panel.dataset.questUser === userId && (panel.dataset.loading === "true" || Date.now() - Number(panel.dataset.questLoadedAt || 0) < 45000)) return;
-    if (panel.dataset.questUser !== userId) { panel.replaceChildren(); delete panel.dataset.questLoadedAt; }
+    if (panel.dataset.questUser !== userId) { panel.innerHTML = '<div class="rblx-shell-quests-loading">Loading quests...</div>'; panel.rblxQuestMarkup = ""; delete panel.dataset.questLoadedAt; }
     panel.dataset.questUser = userId;
     panel.dataset.loading = "true";
     function render(questGroups) {
@@ -7788,6 +7850,7 @@
     initLiveAuthors();
     initQuestInteractions();
     renderToolBookmarks();
+    initToolBookmarkControls();
     initSharedToolShowcase();
     initSharedToolActivityFeed();
     initSharedToolStats();
@@ -7952,8 +8015,19 @@
         }
         return;
       }
+      if (event.key === "rblxtools-bookmarked-tools") {
+        renderToolBookmarks();
+        document.querySelectorAll("[data-bookmark-tool]").forEach(function (control) { updateToolBookmarkButton(control, control.dataset.bookmarkTool); });
+        return;
+      }
       if (event.key === USER_KEY || event.key === PLUS_STATUS_KEY) {
         var nextState = getImmediateUserState();
+        if (String(shellState.currentUser?.userId || "") !== String(nextState.userId || "")) {
+          shellState.authGeneration += 1;
+          shellState.sessionCheckPromise = null;
+          setChatAuthToken("");
+          resolveUserState().then(updateAuthUi);
+        }
         updateAuthUi(nextState);
         dispatchMembershipUpdate({
           user: getCachedAuthUser(),
@@ -7966,10 +8040,11 @@
     resolveUserState().then(function (state) {
       shellState.authResolved = true;
       updateAuthUi(state);
+      if (state.loggedIn) dispatchMembershipUpdate({ user: getCachedAuthUser(), plan: state.plan, premiumActive: ["plus", "pro"].includes(state.plan) });
       syncCommunityProfileAvatar();
       hydratePersistentCommunityProfile();
       refreshSiteMaintenanceState();
-      refreshMembershipStateFromServer();
+      if (state.loggedIn) { refreshMembershipStateFromServer(); refreshRenewalNoticeFromServer(); }
     }).catch(function () {
       shellState.authResolved = true;
       updateAuthUi(getImmediateUserState());
