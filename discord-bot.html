@@ -2,6 +2,19 @@
 <html lang="en">
 <head>
   <script async src="/page-ready-v4.js"></script>
+  <script>
+    // Start the private quote while the rest of the page and its styles load.
+    (function () {
+      var headers = {};
+      try {
+        var token = localStorage.getItem('rblxtools_auth_token');
+        if (token) headers.Authorization = 'Bearer ' + token;
+      } catch (_) {}
+      window.rblxInitialBotQuote = fetch('/store/discord-bot-license-pricing', {
+        credentials: 'same-origin', headers: headers, cache: 'no-store'
+      }).catch(function () { return null; });
+    }());
+  </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Discord Bot Licenses - RBLXTools</title>
@@ -150,7 +163,7 @@
         <div class="license-pricing">
           <s class="license-original-price" id="license-original-year" hidden></s>
           <p class="price"><span id="license-price-year">$60.00</span><small id="license-period-year"> / year</small></p>
-          <p class="license-offer-details" id="license-offer-year" aria-live="polite">Checking first-year discount…</p>
+          <p class="license-offer-details" id="license-offer-year" aria-live="polite">First-year offers apply automatically at checkout.</p>
         </div>
         <p class="license-xp" id="license-xp-year" hidden></p>
         <a class="checkout" id="license-buy-year" href="./checkout?item=discord-license&amp;billing=year">Try Now</a>
@@ -178,7 +191,7 @@
       <p id="botBillingStatus" class="license-billing-status" role="status"></p>
     </section>
   </div></main>
-<script src="./global-shell.js?v=20261108-catalog-links-1"></script>
-  <script src="/discord-bot-page.js?v=instant-pricing-2" data-rblx-store-entry></script>
+<script src="/discord-bot-page.js?v=quick-pricing-3" data-rblx-store-entry></script>
+  <script src="./global-shell.js?v=batch-nav-1"></script>
 </body>
 </html>

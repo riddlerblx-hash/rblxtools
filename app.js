@@ -1055,6 +1055,10 @@ function savePersistentAIUGCHistory(userId, item) {
   if (existing) {
     item.createdAt = existing.createdAt || item.createdAt;
     item.hiddenThrough = existing.hiddenThrough;
+    if (existing.batchId) {
+      item.batchId = existing.batchId;
+      item.batchIndex = existing.batchIndex;
+    }
     item.feedback = existing.feedback || "";
     item.rating = Number(existing.rating || 0);
   }
@@ -1213,6 +1217,7 @@ function getUGCTaskPath(taskType) {
 function persistPendingAIUGCGeneration(user, settings) {
   savePersistentAIUGCHistory(user.id, {
     id: settings.taskId,
+    ...(settings.batchId ? { batchId: settings.batchId, batchIndex: settings.batchIndex, textureResolution: settings.textureResolution } : {}),
     title: cleanText(settings.prompt || (settings.inputMode === "image" ? "Image-to-model asset" : "Untitled UGC"), 90),
     description: "",
     assetType: settings.assetType,
@@ -1308,6 +1313,7 @@ function normalizeAIUGCCommunityAsset(userId, item) {
   const taskId = String(item.id);
   return {
     id: taskId,
+    ...(item.batchId ? { batchId: item.batchId, batchIndex: item.batchIndex } : {}),
     title: cleanText(item.title || "Untitled UGC", 90),
     assetType: item.assetType === "game" ? "game" : "ugc",
     inputMode: item.inputMode === "image" ? "image" : "text",
@@ -9151,10 +9157,12 @@ app.post("/ai/ugc/batch", async (req, res) => {
     tokenCost = costPerImage * acceptedTasks.length;
     const aiTokens = await debitAITokens(user.id, tokenCost, { sourceType: "ai_ugc_batch", sourceId: acceptedTasks.map((task) => task.taskId).join(","), title: "AI UGC Studio batch generation", note: `${acceptedTasks.length} image${acceptedTasks.length === 1 ? "" : "s"}` });
     tokensDebited = true;
+    const batchId = randomUUID();
+    const labels = Array.isArray(req.body?.labels) ? req.body.labels : [];
     const tasks = acceptedTasks.map(({ taskId, sourceIndex }) => {
       ugcGenerationCharges.set(taskId, { userId: user.id, assetType, inputMode: "image", taskType: "image", prompt: "", targetPolycount, withTexture, enablePbr, textureResolution, tokenCost: costPerImage, textureTokenCost: 0, expiresAt: Date.now() + UGC_SOURCE_IMAGE_TTL_MS });
-      persistPendingAIUGCGeneration(user, { taskId, assetType, inputMode: "image", taskType: "image", prompt: "", targetPolycount, withTexture });
-      return { taskId, taskType: "image", sourceIndex };
+      persistPendingAIUGCGeneration(user, { taskId, batchId, batchIndex: sourceIndex, textureResolution, assetType, inputMode: "image", taskType: "image", prompt: cleanText(labels[sourceIndex] || "Batch asset " + (sourceIndex + 1), 90), targetPolycount, withTexture });
+      return { taskId, taskType: "image", sourceIndex, batchId };
     });
     return res.json({ ok: true, tasks, assetType, targetPolycount, textureResolution, withTexture, tokenCost, aiTokens, historyLimit: getAIUGCHistoryLimit(membership), isPro });
   } catch (error) {
@@ -9913,6 +9921,7 @@ function buildAIUGCCommunityItem(item, post, viewer) {
   const viewerId = String(viewer?.id || "");
   const sharedAvatarUrl = readCommunityProfiles()[String(item.creatorId || "")]?.avatarUrl;
   return {
+    ...(item.batchId ? { batchId: item.batchId, batchIndex: item.batchIndex } : {}),
     id: item.id, title: item.title, thumbnailUrl: `/api/ugc/community/${encodeURIComponent(item.id)}/cover`, assetType: item.assetType, textured: item.textured,
     creatorId: item.creatorId, creatorName: item.creatorName || "RBLXTools creator", creatorAvatarUrl: cleanText(sharedAvatarUrl || item.creatorAvatarUrl || "", 2000), createdAt: item.createdAt,
     allowDownloads: Boolean(item.allowPublicDownloads) && !Boolean(item.forSale),
@@ -12182,11 +12191,11 @@ function checkoutUsesDiscordBotOffer(session, offer) {
     stripeId(discount.coupon || discount.source?.coupon) === offer.couponId);
 }
 
-async function getDiscordBotOfferHistory(user, customer, targetOffer) {
+async function getDiscordBotOfferHistory(user, customer) {
   const redeemed = new Set((await listDiscordBotLicenses()).filter((license) =>
     String(license.appUserId) === String(user.id)).map((license) => license.discordBotOffer).filter(Boolean));
   const sessions = new Map();
-  if (!customer || (targetOffer && redeemed.has(targetOffer.code))) return { redeemed, sessions };
+  if (!customer) return { redeemed, sessions };
   for await (const session of stripeClient.checkout.sessions.list({ customer, limit: 100 })) {
     if (String(session.metadata?.appUserId || session.client_reference_id || "") !== String(user.id)) continue;
     for (const offer of DISCORD_BOT_LICENSE_OFFERS) {
@@ -12194,29 +12203,33 @@ async function getDiscordBotOfferHistory(user, customer, targetOffer) {
       if (session.status === "complete" && session.payment_status === "paid") redeemed.add(offer.code);
       if (!sessions.has(offer.code)) sessions.set(offer.code, []);
       sessions.get(offer.code).push(session);
-      if (targetOffer && redeemed.has(targetOffer.code)) return { redeemed, sessions };
     }
   }
   return { redeemed, sessions };
 }
 
-// Only cache public Stripe promotion configuration. Checkout always revalidates it.
-let annualDisplayPromotion;
-function loadAnnualDisplayPromotion() {
-  if (annualDisplayPromotion?.expiresAt > Date.now()) return annualDisplayPromotion.request;
-  const offer = DISCORD_BOT_LICENSE_PLANS.year.offer;
-  const request = stripeClient.promotionCodes.retrieve(offer.promotionId)
-    .then((promo) => loadStripeCheckoutPromotion(promo))
-    .catch((error) => {
-      if (annualDisplayPromotion?.request === request) annualDisplayPromotion = null;
-      console.warn("Could not load annual promotion:", error.message);
-      return null;
-    });
-  annualDisplayPromotion = { request, expiresAt: Date.now() + 30000 };
-  return request;
+// Keep public offer data warm outside the page request. No member data is shared.
+let annualDisplay = null;
+let refreshingAnnual = false;
+async function refreshAnnualDisplay() {
+  if (refreshingAnnual || !stripeClient) return;
+  refreshingAnnual = true;
+  const plan = DISCORD_BOT_LICENSE_PLANS.year;
+  try {
+    const [price, promotion] = await Promise.all([
+      getDiscordBotStripePrice(plan),
+      stripeClient.promotionCodes.retrieve(plan.offer.promotionId).then(loadStripeCheckoutPromotion),
+    ]);
+    annualDisplay = { price, promotion, expiresAt: Date.now() + 180000 };
+  } catch (error) {
+    if (error.statusCode === 404) annualDisplay = null;
+    console.warn("Could not refresh annual display offer:", error.message);
+  } finally {
+    refreshingAnnual = false;
+  }
 }
 
-async function getDiscordBotOfferQuote(plan, price, user, customer, history, displayPromotion) {
+async function getDiscordBotOfferQuote(plan, price, user, customer, history) {
   const { offer } = plan;
   if (!offer || !history || history.redeemed.has(offer.code)) return null;
   const previous = history.sessions.get(offer.code) || [];
@@ -12227,10 +12240,7 @@ async function getDiscordBotOfferQuote(plan, price, user, customer, history, dis
   }
   let promotion;
   try {
-    promotion = displayPromotion === undefined
-      ? await loadStripeCheckoutPromotion(await stripeClient.promotionCodes.retrieve(offer.promotionId))
-      : await displayPromotion;
-    if (!promotion) return null;
+    promotion = await loadStripeCheckoutPromotion(await stripeClient.promotionCodes.retrieve(offer.promotionId));
   } catch (error) {
     if (error.statusCode === 404) return null;
     throw error;
@@ -12303,44 +12313,44 @@ function discordBotCheckoutXp(cents, multiplier, productType = "discord_bot_lice
   return Math.round(Math.floor((cents / 100) * config.xp.purchasePerDollar * Math.max(0, Number(product?.purchaseXpMultiplier ?? 1))) * multiplier);
 }
 
+if (stripeClient) {
+  refreshAnnualDisplay();
+  setInterval(refreshAnnualDisplay, 90000).unref();
+}
+
 app.get("/store/discord-bot-license-pricing", async (req, res) => {
   res.set("Cache-Control", "private, no-store");
   try {
     assertStripePortalConfigured();
-    // Start public product and promotion requests alongside account lookups.
-    const promotion = loadAnnualDisplayPromotion();
-    const catalog = Object.entries(DISCORD_BOT_LICENSE_PLANS).map(([term, plan]) => ({
-      term, plan, priceReady: getDiscordBotStripePrice(plan).catch((error) => {
-        console.warn("Discord bot price unavailable", term, error.message);
-        return null;
-      }),
-    }));
     const user = await getOptionalCommunityUser(req);
-    const customer = user?.stripe_customer_id || "";
-    const [membership, history] = user ? await Promise.all([
-      resolveMembershipSnapshot(user),
-      getDiscordBotOfferHistory(user, customer, DISCORD_BOT_LICENSE_PLANS.year.offer).catch((error) => {
-        console.warn("Could not load Discord Bot offer history:", error.message);
-        return null;
-      }),
-    ]) : [null, { redeemed: new Set(), sessions: new Map() }];
-    const xpMultiplier = getPaidXpMultiplier(membership);
-    const prices = await Promise.all(catalog.map(async ({ term, plan, priceReady }) => {
-      const price = await priceReady;
-      if (!price?.active || (plan.interval && !price.recurring) || !Number.isInteger(price.unit_amount) || price.currency !== "usd") {
-        return [term, null];
+    const xpMultiplier = getPaidXpMultiplier(user ? getEffectiveMembership(user) : null);
+    const display = annualDisplay;
+    let discount = 0;
+    if (display && display.expiresAt > Date.now()) {
+      const offer = DISCORD_BOT_LICENSE_PLANS.year.offer;
+      const customer = user?.stripe_customer_id || "";
+      // The local license ledger records redeemed offers. Full Stripe session,
+      // invoice and eligibility checks still run when checkout is created.
+      const redeemed = user && (await listDiscordBotLicenses()).some((license) =>
+        String(license.appUserId) === String(user.id) && license.discordBotOffer === offer.code);
+      const { promotionCode, coupon } = display.promotion;
+      if (!redeemed && coupon?.id === offer.couponId && coupon.duration === "once" &&
+          normalizeCouponCode(promotionCode.code) === offer.code && !promotionCode.restrictions?.first_time_transaction) {
+        const price = display.price;
+        const amount = getCheckoutPromotionDiscount(display.promotion, user || { id: "" }, {
+          amount: price.unit_amount, currency: price.currency, product: price.product.id, priceId: price.id, customer
+        });
+        if (amount === Math.round(price.unit_amount * offer.percentOff / 100)) discount = amount;
       }
-      const period = getDiscordBotLicensePeriod(price);
-      const quote = term !== "year" ? null : await getDiscordBotOfferQuote(plan, price, user || { id: "" }, customer, history, promotion).catch((error) => {
-        console.warn("Could not verify Discord Bot offer:", error.message);
-        return null;
-      });
-      const firstPayment = price.unit_amount - (quote?.discount || 0);
+    }
+    const prices = Object.entries(DISCORD_BOT_LICENSE_PLANS).map(([term, plan]) => {
+      const firstPayment = plan.amount - (term === "year" ? discount : 0);
       return [term, {
-        productName: getDiscordBotLicenseProductName(price, plan),
-        unitAmount: price.unit_amount, period, firstPayment, purchaseXp: discordBotCheckoutXp(firstPayment, xpMultiplier),
+        productName: getDiscordBotLicenseProductName(null, plan),
+        unitAmount: plan.amount, period: plan.interval ? "every " + plan.interval : "one-time",
+        firstPayment, purchaseXp: discordBotCheckoutXp(firstPayment, xpMultiplier),
       }];
-    }));
+    });
     return res.json(Object.fromEntries(prices));
   } catch (error) {
     console.error("Could not load Discord Bot license pricing:", error.message);

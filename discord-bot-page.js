@@ -6,7 +6,13 @@
         if (pricingToken) pricingHeaders.Authorization = 'Bearer ' + pricingToken;
       } catch (_) {}
       // The HTML contains standard prices. Personalized offers and XP must not block navigation.
-      fetch('/store/discord-bot-license-pricing', { credentials:'same-origin', headers:pricingHeaders, cache:'no-store', signal:signal }).then(function(response) {
+      var initialQuote = window.rblxInitialBotQuote;
+      delete window.rblxInitialBotQuote;
+      function requestQuote() {
+        return fetch('/store/discord-bot-license-pricing', { credentials:'same-origin', headers:pricingHeaders, cache:'no-store', signal:signal });
+      }
+      var quote = initialQuote ? initialQuote.then(function(response) { return response || requestQuote(); }) : requestQuote();
+      quote.then(function(response) {
         if (!response.ok) throw Error('Pricing is unavailable.');
         return response.json();
       }).then(function(prices) {

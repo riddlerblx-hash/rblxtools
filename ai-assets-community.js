@@ -630,12 +630,12 @@
     bindAssetCardCreatorProfiles(grid);
   }
 
-  function destroyViewer() { if (!state.viewer) return; state.viewer.active = false; window.removeEventListener('resize', state.viewer.resize); state.viewer.controls.dispose(); state.viewer.renderer.dispose(); state.viewer.container.replaceChildren(); state.viewer = null; }
+  function destroyViewer() { if (!state.viewer) return; state.viewer.active = false; window.removeEventListener('resize', state.viewer.resize); state.viewer.controls.dispose(); state.viewer.renderer.dispose(); state.viewer.renderer.forceContextLoss?.(); state.viewer.container.replaceChildren(); state.viewer = null; }
   var assetPreviewRequest;
   function loadViewer(id, signal) {
     destroyViewer(); var container = document.getElementById('aiAssetsCanvas'); container.innerHTML = '<div class="ai-model-loader" role="status">Loading 3D preview</div>';
     if (!window.THREE || !THREE.GLTFLoader || !THREE.OrbitControls) { container.innerHTML = '<div class="ai-model-loader">3D preview is unavailable</div>'; return; }
-    fetch('/api/ugc/community/' + encodeURIComponent(id) + '/model', { credentials: 'include' }).then(function (response) { if (!response.ok) throw new Error('Could not load this 3D preview.'); return response.arrayBuffer(); }).then(function (buffer) {
+    fetch('/api/ugc/community/' + encodeURIComponent(id) + '/model', { credentials: 'include', signal: signal }).then(function (response) { if (!response.ok) throw new Error('Could not load this 3D preview.'); return response.arrayBuffer(); }).then(function (buffer) {
       var loader = new THREE.GLTFLoader(); return new Promise(function (resolve, reject) { loader.parse(buffer, '', resolve, reject); });
     }).then(function (gltf) {
       if (signal.aborted) return;
@@ -736,6 +736,13 @@
     var panel = document.getElementById('aiAssetsPostPanel');
     state.active = null;
     panel.innerHTML = '<div class="ai-model-loader" role="status">Loading asset details</div>';
+    var selected = state.items.find(function (item) { return item.id === id; });
+    window.RBLXBatchViewer(modal.querySelector('.ai-model-stage'), selected, state.items, function (next) {
+      state.openedHashAsset = next.id;
+      history.replaceState(null, '', location.pathname + location.search + '#asset-' + encodeURIComponent(next.id));
+      open(next.id);
+    });
+    panel.scrollTop = 0;
     loadViewer(id, signal);
     var assetUrl = '/api/ugc/community/' + encodeURIComponent(id);
     request(assetUrl).then(function (payload) {
@@ -1000,7 +1007,8 @@
         state.active.viewerRating = nextRating; state.active.ratingCount = previousCount || 1; state.active.rating = Math.round((total / state.active.ratingCount) * 10) / 10;
       }
       redrawActiveAsset(); syncActiveAssetCard();
-      request('/api/ugc/community/' + encodeURIComponent(state.active.id) + '/feedback', 'POST', target.dataset.rating ? { rating: Number(target.dataset.rating) } : { vote: target.dataset.vote }).then(function () { load(); }).catch(function (error) { state.active.viewerVote = previousVote; state.active.likes = previousLikes; state.active.viewerRating = previousRating; state.active.rating = previousAverage; state.active.ratingCount = previousCount; redrawActiveAsset(); syncActiveAssetCard(); notify(error.message); });
+      var ratedAsset = state.active;
+      request('/api/ugc/community/' + encodeURIComponent(ratedAsset.id) + '/feedback', 'POST', target.dataset.rating ? { rating: Number(target.dataset.rating) } : { vote: target.dataset.vote }).then(function () { load(); }).catch(function (error) { if (state.active !== ratedAsset) return; state.active.viewerVote = previousVote; state.active.likes = previousLikes; state.active.viewerRating = previousRating; state.active.rating = previousAverage; state.active.ratingCount = previousCount; redrawActiveAsset(); syncActiveAssetCard(); notify(error.message); });
       return;
     }
     if (target.dataset.follow) {

@@ -31,6 +31,46 @@
   document.head.appendChild(streakActions);
 
   var licenseIcon = '<svg aria-hidden="true" width="26" height="16" viewBox="0 0 28 16" style="display:inline-block;vertical-align:middle;flex:none;margin-right:5px;color:var(--rblx-license-color,#ffd26a)" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M14 8C10 3 9 2 6.5 2C0 2 0 14 6.5 14C11 14 17 2 21.5 2C28 2 28 14 21.5 14C19 14 18 13 14 8Z"/></svg>';
+  // One full-size viewer per batch. Both pages use the same upload order and controls.
+  window.RBLXBatchViewer = function (host, selected, entries, select) {
+    var previous = host.querySelector('.rblx-batch-nav');
+    var items = selected && selected.batchId ? entries.filter(function (item) {
+      return item.batchId === selected.batchId && item.creatorId === selected.creatorId;
+    }).sort(function (a,b) { return a.batchIndex - b.batchIndex; }) : [];
+    var index = items.findIndex(function (item) { return item.id === selected.id; });
+    if (items.length < 2 || index < 0) { if (previous) previous.remove(); return; }
+    if (!document.getElementById('rblxBatchStyles')) {
+      var style = document.createElement('style');
+      style.id = 'rblxBatchStyles';
+      style.textContent = [
+        '.rblx-batch-nav{position:absolute;z-index:15;top:16px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:4px;border:1px solid #ffffff38;background:#091323e8;color:white;box-shadow:0 6px 22px #0004;border-radius:25px;backdrop-filter:blur(12px);pointer-events:auto}',
+        '.rblx-batch-nav button{display:grid;place-items:center;background:#ffffff0c;color:white;border:0;border-radius:50%;cursor:pointer;width:38px;height:38px;padding:0;font:24px/1 Arial}',
+        '.rblx-batch-nav button:is(:hover,:focus-visible){background:color-mix(in srgb,var(--rblx-theme-accent-2,#65b9ff) 30%,transparent);outline:1px solid var(--rblx-theme-accent-2,#65b9ff)}',
+        '.rblx-batch-nav output{font:700 13px/1.2 system-ui;font-variant-numeric:tabular-nums;min-width:48px;text-align:center;white-space:nowrap}',
+        '@media(max-width:720px){.ai-model-stage .rblx-batch-nav{left:auto;right:10px;transform:none;top:10px}.ugc-result .rblx-batch-nav{top:62px}}'
+      ].join('');
+      document.head.appendChild(style);
+    }
+    var nav = previous || document.createElement('nav');
+    if (!previous) {
+      nav.className = 'rblx-batch-nav';
+      nav.setAttribute('aria-label','Models in this batch');
+      nav.innerHTML = '<button type="button" aria-label="Previous model" data-step="-1">‹</button><output aria-live="polite"></output><button type="button" aria-label="Next model" data-step="1">›</button>';
+      host.appendChild(nav);
+    }
+    nav.querySelector('output').textContent = (index + 1) + ' / ' + items.length;
+    function move(step) { select(items[(index + step + items.length) % items.length]); }
+    nav.onclick = function (event) {
+      var button = event.target.closest('button[data-step]');
+      if (button) move(Number(button.dataset.step));
+    };
+    nav.onkeydown = function (event) {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      move(event.key === 'ArrowLeft' ? -1 : 1);
+    };
+  };
+
   var API_BASE = window.location.origin;
   var BRAND_LOGO_URL = "/assets/rblxtools-logo.png";
   var THEME_LOGO_URLS = {
@@ -5948,7 +5988,7 @@
       if (window.RBLXToolsStorePages?.[route]) return Promise.resolve();
       return new Promise(function (resolve, reject) {
         var script = document.createElement("script");
-        script.src = "/" + route + "-page.js" + (route === "discord-bot" ? "?v=instant-pricing-2" : "");
+        script.src = "/" + route + "-page.js" + (route === "discord-bot" ? "?v=quick-pricing-3" : "");
         script.onload = resolve;
         script.onerror = reject;
         document.head.appendChild(script);
