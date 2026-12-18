@@ -3117,7 +3117,7 @@
   }
 
   function buildDailyStreakModalMarkup() {
-    return '<div class="rblx-daily-streak-overlay" id="rblxDailyStreakOverlay" hidden>' +
+    return '<div class="rblx-daily-streak-overlay" id="rblxDailyStreakOverlay" data-rblx-shell-overlay="true" hidden>' +
       '<section class="rblx-daily-streak-modal" role="dialog" aria-modal="true" aria-labelledby="rblxDailyStreakTitle">' +
         '<button class="rblx-daily-streak-close" type="button" data-shell-daily-streak-close aria-label="Close daily streak">×</button>' +
         '<div class="rblx-daily-streak-standard" id="rblxDailyStreakStandard">' +
@@ -3128,7 +3128,7 @@
         '</div>' +
         '<div class="rblx-daily-streak-loss-panel" id="rblxDailyStreakLoss" hidden><h2><span>Streak</span> Lost <i aria-hidden="true">☹</i></h2><p>Your streak ended at</p><strong id="rblxDailyStreakLostCount">0</strong><em>days</em><button type="button" id="rblxDailyStreakRestore">Restore streak</button><span class="rblx-streak-free-restore" id="rblxFreeStreakRestore" hidden>You have 1 free restore.</span><button type="button" id="rblxDailyStreakRestart">Restart streak</button><button type="button" id="rblxHideStreakLossReminder">Turn off streak loss reminders</button><small id="rblxDailyStreakLossStatus" aria-live="polite"></small></div>' +
       '</section></div>' +
-      '<div class="rblx-daily-claim-overlay" id="rblxDailyClaimOverlay" hidden><section class="rblx-daily-claim-modal" role="dialog" aria-modal="true" aria-labelledby="rblxDailyClaimTitle"><button type="button" class="rblx-daily-claim-close" aria-label="Close reward" data-shell-daily-claim-close>×</button><small>Daily streak reward</small><h2 id="rblxDailyClaimTitle">XP earned</h2><strong id="rblxDailyClaimAmount">0 XP</strong><p id="rblxDailyClaimCopy">Keep your streak going for more rewards.</p><button type="button" data-shell-daily-claim-close>Nice!</button></section></div>';
+      '<div class="rblx-daily-claim-overlay" id="rblxDailyClaimOverlay" data-rblx-shell-overlay="true" hidden><section class="rblx-daily-claim-modal" role="dialog" aria-modal="true" aria-labelledby="rblxDailyClaimTitle"><button type="button" class="rblx-daily-claim-close" aria-label="Close reward" data-shell-daily-claim-close>×</button><small>Daily streak reward</small><h2 id="rblxDailyClaimTitle">XP earned</h2><strong id="rblxDailyClaimAmount">0 XP</strong><p id="rblxDailyClaimCopy">Keep your streak going for more rewards.</p><button type="button" data-shell-daily-claim-close>Nice!</button></section></div>';
   }
 
   function dailyBonusLabel(bonus) {
@@ -3480,7 +3480,12 @@
         }).finally(function () { hideReminder.disabled = false; });
       }
       if (event.target.closest("[data-shell-daily-streak-close]") || event.target.id === "rblxDailyStreakOverlay") closeDailyStreak();
-      if (event.target.closest("[data-shell-daily-claim-close]") || event.target.id === "rblxDailyClaimOverlay") { var rewardOverlay = document.getElementById("rblxDailyClaimOverlay"); if (rewardOverlay) rewardOverlay.hidden = true; document.body.classList.remove("rblx-shell-modal-open"); }
+      if (event.target.closest("[data-shell-daily-claim-close]") || event.target.id === "rblxDailyClaimOverlay") {
+        var rewardOverlay = document.getElementById("rblxDailyClaimOverlay");
+        if (rewardOverlay) rewardOverlay.hidden = true;
+        var streakOverlay = document.getElementById("rblxDailyStreakOverlay");
+        if (!streakOverlay || streakOverlay.hidden) document.body.classList.remove("rblx-shell-modal-open");
+      }
     });
     var loadedKey = "";
     function loadStreakIndicator() {
