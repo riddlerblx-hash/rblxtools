@@ -519,11 +519,11 @@
     return '<div class="ai-post-rating" aria-label="' + (rating ? rating + ' out of 5 stars' : 'No ratings yet') + '">' + [1,2,3,4,5].map(function (value) { return '<button type="button" data-rating="' + value + '" class="' + (value <= selected ? 'is-active' : (value <= rating ? 'is-average' : '')) + '" aria-label="Rate ' + value + ' stars">&#9733;</button>'; }).join('') + (rating ? '<small>' + rating.toFixed(1) + ' (' + Number(item.ratingCount || 0) + ')</small>' : '') + '<span class="ai-post-view-count">' + Number(item.views || 0) + ' views</span></div>';
   }
 
-  function card(item) {
+  function card(item, index) {
     var canManage = Boolean(state.communityCanCreateAll || state.communityViewer?.canManageAll);
     var creator = item.creatorId ? '<a class="ai-asset-creator ai-asset-profile-link" style="position:relative;z-index:30;display:flex;align-items:center;pointer-events:auto!important;cursor:pointer" href="/members/' + encodeURIComponent(item.creatorId) + '" data-asset-member-profile="true" data-asset-member-profile-id="' + escapeHtml(item.creatorId) + '" data-asset-member-profile-name="' + escapeHtml(item.creatorName || 'Member') + '" data-asset-member-profile-avatar="' + escapeHtml(item.creatorAvatarUrl || '') + '">' + assetAvatar('ai-asset-avatar', item.creatorName, item.creatorAvatarUrl) + ' ' + escapeHtml(item.creatorName) + '</a>' : '<div class="ai-asset-creator">' + assetAvatar('ai-asset-avatar', item.creatorName, item.creatorAvatarUrl) + ' ' + escapeHtml(item.creatorName) + '</div>';
     return '<article class="ai-asset-card' + (canManage ? ' has-admin-action' : '') + '" data-open-asset="' + escapeHtml(item.id) + '">'
-      + (item.thumbnailUrl ? '<img class="ai-asset-art" src="' + escapeHtml(item.thumbnailUrl) + '" alt="" loading="eager" decoding="async" />' : '<div class="ai-asset-fallback" aria-label="3D asset preview unavailable">AI</div>')
+      + (item.thumbnailUrl ? '<img class="ai-asset-art" src="' + escapeHtml(item.thumbnailUrl) + '" alt="" loading="' + (index < 8 ? "eager" : "lazy") + '" decoding="async" />' : '<div class="ai-asset-fallback" aria-label="3D asset preview unavailable">AI</div>')
       + '<a class="ai-asset-card-open" href="/community#asset-' + escapeHtml(item.id) + '" data-asset-card-open="' + escapeHtml(item.id) + '" aria-label="Open 3D asset"></a>'
       + '<div class="ai-asset-card-controls"><button class="ai-asset-card-like' + (item.viewerVote === 'like' ? ' is-active' : '') + '" type="button" data-asset-card-like="' + escapeHtml(item.id) + '">&#9829; <b>' + Number(item.likes || 0) + '</b></button><span class="ai-asset-card-stat">&#9733; ' + (Number(item.rating || 0) ? Number(item.rating).toFixed(1) : '-') + '</span></div>' + (canManage ? '<div class="ai-asset-admin-menu ai-asset-card-admin-menu"><button type="button" class="ai-asset-card-menu-trigger" data-asset-card-menu-toggle aria-expanded="false" aria-label="Post settings">&#8942;</button><div class="ai-asset-card-menu-panel" hidden><button type="button" data-delete-asset="' + escapeHtml(item.id) + '">Delete from Community</button></div></div>' : '') + '<div class="ai-asset-overlay"><div class="ai-asset-card-bottom">' + creator + '<span class="ai-asset-card-views">' + Number(item.views || 0) + ' Views</span></div></div></article>';
   }
@@ -541,7 +541,33 @@
   // Signed Meshy thumbnail URLs eventually expire. When that happens, make one
   // centered still image from the saved GLB instead of leaving a blank card or
   // running an animated model viewer in the gallery.
+  var libraries;
+  function ensureViewerLibraries() {
+    if (window.THREE && THREE.GLTFLoader && THREE.OrbitControls) return Promise.resolve();
+    if (libraries) return libraries;
+    function script(src) {
+      return new Promise(function(resolve,reject) {
+        var tag = document.createElement('script');
+        tag.onload = resolve;
+        tag.onerror = function(){ reject(new Error('3D preview is unavailable.')); };
+        tag.src = src;
+        document.head.appendChild(tag);
+      });
+    }
+    libraries = (window.THREE ? Promise.resolve() : script('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'))
+      .then(function(){ return Promise.all([
+        script('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js'),
+        script('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js')
+      ]); }).catch(function(error){ libraries = null; throw error; });
+    return libraries;
+  }
   function renderStaticAssetCover(cardNode, assetId, image) {
+    if (!window.THREE || !THREE.GLTFLoader) {
+      ensureViewerLibraries().then(function(){
+        if (image.isConnected && window.THREE && THREE.GLTFLoader) renderStaticAssetCover(cardNode, assetId, image);
+      }).catch(function(){ image.alt='Preview unavailable'; });
+      return;
+    }
     var stage = document.createElement('div');
     stage.className = 'ai-asset-model-preview';
     stage.setAttribute('aria-label', 'Loading asset cover');
@@ -555,7 +581,7 @@
       stage.replaceWith(fallback);
     };
     if (!window.THREE || !THREE.GLTFLoader) { showFallback(); return; }
-    fetch('/api/ugc/community/' + encodeURIComponent(assetId) + '/model', { credentials: 'include', signal: signal })
+    fetch('/api/ugc/community/' + encodeURIComponent(assetId) + '/model', { credentials: 'include' })
       .then(function (response) { if (!response.ok) throw new Error('Could not load the asset model.'); return response.arrayBuffer(); })
       .then(function (buffer) { var loader = new THREE.GLTFLoader(); return new Promise(function (resolve, reject) { loader.parse(buffer, '', resolve, reject); }); })
       .then(function (gltf) {
@@ -601,7 +627,6 @@
   function bindAssetCardCreatorProfiles(root) {
     if (!root) return;
     root.querySelectorAll('[data-asset-member-profile]').forEach(function (profileLink) {
-      if (window.RBLXToolsProfile && typeof window.RBLXToolsProfile.preload === 'function') window.RBLXToolsProfile.preload({ userId: profileLink.dataset.assetMemberProfileId || '', displayName: profileLink.dataset.assetMemberProfileName || 'Member', avatarUrl: profileLink.dataset.assetMemberProfileAvatar || '', plan: 'free' });
       if (profileLink.dataset.assetMemberProfileBound === 'true') return;
       profileLink.dataset.assetMemberProfileBound = 'true';
       profileLink.addEventListener('mouseenter', function (event) {
@@ -634,7 +659,14 @@
   var assetPreviewRequest;
   function loadViewer(id, signal) {
     destroyViewer(); var container = document.getElementById('aiAssetsCanvas'); container.innerHTML = '<div class="ai-model-loader" role="status">Loading 3D preview</div>';
-    if (!window.THREE || !THREE.GLTFLoader || !THREE.OrbitControls) { container.innerHTML = '<div class="ai-model-loader">3D preview is unavailable</div>'; return; }
+    if (!window.THREE || !THREE.GLTFLoader || !THREE.OrbitControls) {
+      ensureViewerLibraries().then(function(){
+        if (signal.aborted) return;
+        if (!window.THREE || !THREE.GLTFLoader || !THREE.OrbitControls) throw Error('3D preview unavailable');
+        loadViewer(id,signal);
+      }).catch(function(){ if (!signal.aborted) container.textContent = '3D preview is unavailable.'; });
+      return;
+    }
     fetch('/api/ugc/community/' + encodeURIComponent(id) + '/model', { credentials: 'include', signal: signal }).then(function (response) { if (!response.ok) throw new Error('Could not load this 3D preview.'); return response.arrayBuffer(); }).then(function (buffer) {
       var loader = new THREE.GLTFLoader(); return new Promise(function (resolve, reject) { loader.parse(buffer, '', resolve, reject); });
     }).then(function (gltf) {
@@ -762,10 +794,11 @@
   }
   function close() { if (assetPreviewRequest) assetPreviewRequest.abort(); var modal = document.getElementById('aiAssetsModal'); modal.hidden = true; modal.style.display = ''; document.body.style.overflow = ''; destroyViewer(); state.active = null; state.openedHashAsset = ''; if (location.hash.indexOf('#asset-') === 0 && history.replaceState) history.replaceState(null, '', location.pathname + location.search); }
   function load() {
-    return Promise.all([request('/api/community-session').catch(function () { return { authenticated: false, viewer: null }; }), request('/api/ugc/community')]).then(function (responses) {
-      var session = responses[0];
-      var payload = responses[1];
-      state.communityViewer = session.authenticated ? session.viewer : state.communityViewer;
+    var initial = window.rblxInitialAssets;
+    delete window.rblxInitialAssets;
+    var fetchAssets = function(){ return request('/api/ugc/community'); };
+    return (initial ? initial.then(function(data){ return data || fetchAssets(); }) : fetchAssets()).then(function (payload) {
+      state.communityViewer = payload.viewer || null;
       state.communityCanCreateAll = Boolean(state.communityViewer?.canManageAll || payload.canManageAll);
       state.items = Array.isArray(payload.items) ? payload.items : [];
       if (state.communityCanCreateAll) state.items.forEach(function (item) { item.viewerCanManage = true; });
@@ -822,6 +855,13 @@
   function openCommunityPost(id) { var post = state.communityPosts.find(function (entry) { return String(entry.id) === String(id); }); if (!post) return; state.activeCommunityPost = post; var roots = (post.comments || []).filter(function (comment) { return !comment.parentId; }).sort(function (left, right) { return String(right.id) === String(post.pinnedCommentId) ? 1 : String(left.id) === String(post.pinnedCommentId) ? -1 : new Date(left.createdAt) - new Date(right.createdAt); }); var comments = roots.map(function (comment) { return communityCommentMarkup(comment, post, 0); }).join('') || '<div class="ai-community-reader-comment">No comments yet.</div>'; var commentCount = postCommentCount(post); document.getElementById('aiCommunityReaderCard').innerHTML = '<button class="ai-community-reader-close" type="button" data-close-community-reader="true">&times;</button><small>' + escapeHtml(communityLabels[post.category] || 'Community') + ' &middot; ' + timeAgo(post.createdAt || post.created_at) + '</small><h2>' + escapeHtml(post.title || 'Community post') + '</h2><div class="ai-community-reader-body">' + escapeHtml(post.body || post.content || '') + '</div><div class="ai-community-reader-actions"><button class="ai-community-action like' + (post.liked ? ' is-active' : '') + '" type="button" data-community-like="' + escapeHtml(post.id) + '"><span class="community-heart">' + (post.liked ? '&#9829;' : '&#9825;') + '</span><b>' + postLikeCount(post) + '</b> Like</button><button class="ai-community-action share" type="button" data-community-share="true"><span>&#8599;</span> Share</button></div><div class="ai-community-reader-comments" id="aiCommunityComments"><h3>Comments <span class="ai-community-comment-count">' + commentCount + ' ' + (commentCount === 1 ? 'comment' : 'comments') + '</span></h3>' + comments + '<form class="ai-community-reader-form" id="aiCommunityCommentForm"><textarea id="aiCommunityComment" maxlength="600" placeholder="Write a comment..."></textarea><input id="aiCommunityCommentParent" type="hidden" /><button type="submit">Post comment</button></form></div>'; document.getElementById('aiCommunityReader').hidden = false; startCommunityPostPolling(id); }
   function closeCommunityReader() { clearInterval(state.communityPollTimer); document.getElementById('aiCommunityReader').hidden = true; state.activeCommunityPost = null; }
   function openCommunityHashTarget() { var match = String(location.hash || '').match(/^#post-(.+)$/); if (!match || state.openedHashPost === match[1]) return; var post = state.communityPosts.find(function (entry) { return String(entry.id) === match[1]; }); if (!post) return; state.openedHashPost = match[1]; state.currentTab = post.category; try { localStorage.setItem(communityTabStorageKey, state.currentTab); } catch (_error) {} document.querySelectorAll('[data-community-tab]').forEach(function (button) { button.classList.toggle('is-active', button.dataset.communityTab === state.currentTab); }); setCommunityToolbar(); setCommunityCreateOptions(); updateCommunityCreateVisibility(); gallery.classList.add('is-community-tab'); render(); openCommunityPost(post.id); }
+  function showCommunityLoad(task) {
+    if (window.RBLXToolsPageReady) window.RBLXToolsPageReady.until(task);
+    else (window.RBLXToolsPendingPages ||= []).push(task);
+  }
+  function trackAnnouncement() {
+    if (state.currentTab === 'announcement') window.RBLXToolsQuestActivity?.('announcement_view');
+  }
   function selectCommunityTab(tab) {
     state.currentTab = tab;
     state.communityFilter = 'all';
@@ -839,8 +879,9 @@
     if (!button || state.currentTab === button.dataset.communityTab) return;
     selectCommunityTab(button.dataset.communityTab);
     try { localStorage.setItem(communityTabStorageKey, state.currentTab); } catch (_error) {}
-    if (!isAssetTab(state.currentTab)) loadCommunityPosts();
-    else if (!state.items.length) load();
+    trackAnnouncement();
+    if (!isAssetTab(state.currentTab)) showCommunityLoad(loadCommunityPosts());
+    else if (!state.items.length) showCommunityLoad(load());
   });
   document.getElementById('aiCommunityCreate').addEventListener('click', function (event) { if (!event.target.closest('[data-open-community-create]')) return; setCommunityCreateOptions(); var viewer = state.communityViewer || currentCommunityUser(); document.getElementById('aiCommunityComposerAvatar').textContent = initials(viewer.name || viewer.display_name || viewer.displayName || viewer.username || 'RBLXTools'); document.getElementById('aiCommunityComposer').hidden = false; document.getElementById('aiCommunityCreateTitle').focus(); });
   document.getElementById('aiCommunityComposer').addEventListener('click', function (event) { if (event.target === this || event.target.closest('[data-close-community-create]')) { this.hidden = true; document.getElementById('aiCommunityCreateForm').reset(); } });
@@ -1038,5 +1079,5 @@
   document.getElementById('aiAssetsTipModal').addEventListener('click', function (event) { if (event.target === this || event.target.closest('[data-close-ai-tip]')) { this.hidden = true; document.body.classList.remove('ai-assets-tip-open'); } });
   document.getElementById('aiAssetsTipForm').addEventListener('submit', function (event) { event.preventDefault(); if (!state.active) return; var amount = Number(document.getElementById('aiAssetsTipAmount').value); if (!Number.isInteger(amount) || amount < 1 || amount > 5000) return notify('Choose a whole number from 1 to 5,000.'); var modal = document.getElementById('aiAssetsTipModal'); var submit = event.target.querySelector('button[type="submit"]'); var taskId = state.active.id; submit.disabled = true; submit.textContent = 'Sending...'; request('/api/ugc/community/' + encodeURIComponent(taskId) + '/tip', 'POST', { amount: amount }).then(function (payload) { return request('/api/ugc/community/' + encodeURIComponent(taskId)).then(function (assetPayload) { state.active = assetPayload.item; redrawActiveAsset(); bindAssetPostCreatorProfile(); syncActiveAssetCard(); modal.hidden = true; document.body.classList.remove('ai-assets-tip-open'); notify('Sent ' + payload.amount + ' AI tokens. The creator has been notified.'); return load(); }); }).catch(function (error) { notify(error.message || 'The tip could not be sent.'); }).finally(function () { submit.disabled = false; submit.textContent = 'Send tip'; }); });
   document.addEventListener('click', function (event) { var commentButton = event.target.closest('[data-community-comment-action][data-vote]'); if (commentButton && state.activeCommunityPost) saveReaction('comment:' + state.activeCommunityPost.id + ':' + commentButton.dataset.commentId, commentButton.classList.contains('is-active') ? '' : commentButton.dataset.vote); var postButton = event.target.closest('[data-community-like],[data-community-card-like]'); if (postButton) saveReaction('post:' + (postButton.dataset.communityLike || postButton.dataset.communityCardLike), postButton.classList.contains('is-active') ? '' : 'like'); var button = event.target.closest('[data-community-like],[data-community-card-like],[data-community-comment-action][data-vote="like"]'); if (button && !button.classList.contains('is-active')) heartBurst(button); });
-  document.addEventListener('keydown', function (event) { if (event.key === 'Escape') close(); }); window.setTimeout(function () { document.querySelectorAll('[data-community-tab]').forEach(function (button) { button.classList.toggle('is-active', button.dataset.communityTab === state.currentTab); }); setCommunityToolbar(); setCommunityCreateOptions(); updateCommunityCreateVisibility(); gallery.classList.toggle('is-community-tab', !isAssetTab(state.currentTab)); if (/^#post-/.test(String(location.hash || ''))) loadCommunityPosts(); else if (isAssetTab(state.currentTab)) load(); else loadCommunityPosts(); }, 0);
+  document.addEventListener('keydown', function (event) { if (event.key === 'Escape') close(); }); window.setTimeout(function () { document.querySelectorAll('[data-community-tab]').forEach(function (button) { button.classList.toggle('is-active', button.dataset.communityTab === state.currentTab); }); setCommunityToolbar(); setCommunityCreateOptions(); updateCommunityCreateVisibility(); gallery.classList.toggle('is-community-tab', !isAssetTab(state.currentTab)); trackAnnouncement(); showCommunityLoad(/^#post-/.test(location.hash) || !isAssetTab(state.currentTab) ? loadCommunityPosts() : load()); }, 0);
 }());

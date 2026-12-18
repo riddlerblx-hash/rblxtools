@@ -7515,14 +7515,14 @@
           '<progress class="rblx-shell-quest-progress" aria-label="' + title + ' progress" value="' + (target ? progress : Number(Boolean(quest.completed))) + '" max="' + (target || 1) + '"></progress></article>';
       };
       var sections = groups.map(function (group) {
-        var quests = Array.isArray(questGroups?.[group.key]) ? questGroups[group.key].slice(0, group.key === "global" ? 1 : 3) : [];
+        var quests = Array.isArray(questGroups?.[group.key]) ? questGroups[group.key].filter(function (quest) { return !quest.completed; }).slice(0, group.key === "global" ? 1 : 3) : [];
         return '<section class="rblx-shell-quest-group"><h3>' + group.label + '</h3><div class="rblx-shell-quests-list">' + (quests.length ? quests.map(renderQuest).join('') : '<div class="rblx-shell-quests-empty">No quests available.</div>') + '</div></section>';
       }).join("");
       var markup = sections + '<a class="rblx-shell-quests-link" href="./quests-levels">More quests</a>';
       if (panel.rblxQuestMarkup !== markup || !panel.firstElementChild) panel.innerHTML = markup;
       panel.rblxQuestMarkup = markup;
     }
-    var key = "rblxtools-shell-quests:" + userId;
+    var key = "rblxtools-shell-quests-v2:" + userId;
     var cached;
     try { cached = JSON.parse(sessionStorage.getItem(key) || "null"); } catch (_error) {}
     try {

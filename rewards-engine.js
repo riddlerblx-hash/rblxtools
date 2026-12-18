@@ -150,19 +150,35 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
 
   function questProgress(state, userId, plan, periods) {
     const events = new Map();
+    const member = memberFor(state, userId);
+    // Recover old awards before the rolling XP ledger eventually drops them.
+    const completed = new Set(member.completedQuestKeys || []);
+    const awardedNow = member.questAwardWindows ||= {};
     const earliestStart = periods.weekly.start < periods.monthly.start ? periods.weekly.start : periods.monthly.start;
     for (const entry of state.xpLedger) {
+      if (entry.userId === String(userId) && entry.action === "quest_reward") {
+        const key = entry.metadata?.questKey;
+        if (key) {
+          completed.add(key);
+          if (entry.metadata.window > (awardedNow[key] || "")) awardedNow[key] = entry.metadata.window;
+        }
+      }
       const day = entry.metadata?.questDay;
       if (entry.userId !== String(userId) || !day || day < earliestStart || day > periods.daily.start) continue;
       if (!events.has(entry.action)) events.set(entry.action, []);
       events.get(entry.action).push(entry.metadata);
     }
+    member.completedQuestKeys = [...completed];
     const paid = plan === "plus" || plan === "pro";
     return Object.fromEntries(QUEST_SCHEDULES.map((kind) => {
       const period = periods[kind];
       const pool = state.config.quests[kind].filter((quest) => !quest.plan || paid);
-      const startIndex = ((period.index * 3) % pool.length + pool.length) % pool.length;
-      const lineup = Array.from({ length: Math.min(3, pool.length) }, (_, index) => pool[(startIndex + index) % pool.length]);
+      // Preserve the period's three slots, including the two prerequisites for A Daily Dose.
+      // At rotation, walk the full catalog and skip everything this member already earned.
+      const startIndex = pool.length ? (period.index * 3) % pool.length : 0;
+      const available = pool.slice(startIndex).concat(pool.slice(0,startIndex))
+        .filter((quest) => !completed.has(quest.key) || awardedNow[quest.key] === period.start);
+      const lineup = available.filter((quest) => quest.action !== "daily_complete" || available.length >= 3).slice(0,3);
       const progress = lineup.filter((quest) => quest.action !== "daily_complete").map((quest) => {
         const matches = (events.get(quest.action) || []).filter((metadata) => metadata.questDay >= period.start && Object.entries(quest.match || {}).every(([key, value]) => Array.isArray(value) ? value.includes(metadata[key]) : metadata[key] === value));
         const count = quest.distinct ? new Set(matches.map((metadata) => metadata[quest.distinct]).filter(Boolean)).size : matches.length;
@@ -183,8 +199,14 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
     for (const kind of QUEST_SCHEDULES) {
       for (const quest of progress[kind]) {
         if (quest.progress < quest.target) continue;
+        const member = memberFor(state, userId);
+        if (member.completedQuestKeys.includes(quest.key)) continue;
         const window = periods[kind].start;
-        award(state, { userId, sourceKey: questSourceKey(kind, quest, periods[kind], userId), action: "quest_reward", title: quest.title + " completed", amount: quest.xp, note: kind + " quest", metadata: { questKey: quest.key, kind, window } });
+        const result = award(state, { userId, sourceKey: questSourceKey(kind, quest, periods[kind], userId), action: "quest_reward", title: quest.title + " completed", amount: quest.xp, note: kind + " quest", metadata: { questKey: quest.key, kind, window } });
+        if (result.awarded) {
+          member.completedQuestKeys.push(quest.key);
+          member.questAwardWindows[quest.key] = window;
+        }
       }
     }
   }
@@ -410,7 +432,7 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
       const awarded = new Set(state.xpLedger.filter((entry) => entry.userId === String(userId) && entry.action === "quest_reward").map((entry) => entry.sourceKey));
       for (const kind of QUEST_SCHEDULES) {
         questResetAt[kind] = periods[kind].resetAt;
-        quests[kind] = progress[kind].map((quest) => ({ ...quest, completed: awarded.has(questSourceKey(kind, quest, periods[kind], userId)) }));
+        quests[kind] = progress[kind].map((quest) => ({ ...quest, completed: member.questAwardWindows?.[quest.key] === periods[kind].start || awarded.has(questSourceKey(kind, quest, periods[kind], userId)) }));
       }
     }
     const cashbacks = state.cashbackLedger.filter((entry) => entry.userId === String(userId));

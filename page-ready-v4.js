@@ -94,7 +94,8 @@
         return;
       }
       const pendingImages = new AbortController();
-      const timer = setTimeout(() => pendingImages.abort(), 1500);
+      // A slow individual cover should not hold the whole catalog behind the spinner.
+      const timer = setTimeout(() => pendingImages.abort(), state.host?.querySelector("#aiAssetsGrid") ? 180 : 1500);
       state.cancelImages = () => {
         clearTimeout(timer);
         pendingImages.abort();
@@ -164,4 +165,19 @@
   window.RBLXToolsPageReady = { hold, until, whenReady };
   for (const task of window.RBLXToolsPendingPages || []) until(task);
   delete window.RBLXToolsPendingPages;
+
+  // Pages with no explicit loading task still get the same spinner on slow
+  // document loads. Fast pages do not acquire a hold or wait for images.
+  if (document.readyState === "loading") {
+    let release;
+    const slowDocument = setTimeout(() => {
+      if (!active && document.readyState === "loading" && contentHost()) {
+        release = hold({ immediate: true });
+      }
+    }, 180);
+    document.addEventListener("DOMContentLoaded", () => {
+      clearTimeout(slowDocument);
+      release?.();
+    }, { once: true });
+  }
 })();

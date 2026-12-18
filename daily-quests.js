@@ -1,5 +1,15 @@
 module.exports = {
   daily: [
+    {"key":"daily-explorer","title":"Daily Explorer","description":"Visit 3 different tool pages","xp":40,"action":"tool_view","target":3,"distinct":"id"},
+    {"key":"daily-check-in","title":"Daily Check-In","description":"Log in","xp":25,"action":"quest_login","target":1},
+    {"key":"template-hunter","title":"Template Hunter","description":"Download a clothing template","xp":45,"action":"template_download","target":1},
+    {"key":"ai-discovery","title":"AI Discovery","description":"View 2 different AI tools","xp":40,"action":"tool_view","target":2,"distinct":"id","match":{"id":["ai-clothing-studio","ugc-ai","ai-media"]}},
+    {"key":"read-the-news","title":"Read the news","description":"View the Announcements page","xp":35,"action":"announcement_view","target":1},
+    {"key":"tool-switcher","title":"Tool Switcher","description":"Use 2 different free tools","xp":75,"action":"tool_use","target":2,"distinct":"tool","match":{"tool":["template-downloader","background-changer","ugc-downloader","media-downloader","audio-downloader","robux-calculator"]}},
+    {"key":"profile-researcher","title":"Profile Researcher","description":"View another member’s profile","xp":35,"action":"member_profile_view","target":1},
+    {"key":"animation-master","title":"Animation Master","description":"Download an animation","xp":60,"action":"animation_download","target":1},
+    {"key":"community-pulse","title":"Community Pulse","description":"Like 3 different Community UGC assets","xp":45,"action":"ugc_like","target":3,"distinct":"id"},
+    {"key":"code-detective","title":"Code Detective","description":"Check a game codes page for updates","xp":45,"action":"game_code_view","target":1},
     {"key":"saved-for-later","title":"Saved for Later","description":"Bookmark a creator tool","xp":45,"action":"tool_bookmark","target":1},
     {"key":"game-explorer","title":"Game Explorer","description":"Visit 2 different game code pages","xp":50,"action":"game_code_view","target":2,"distinct":"id"},
     {"key":"search-specialist","title":"Search Specialist","description":"Use site search to find a tool","xp":50,"action":"tool_search","target":1},

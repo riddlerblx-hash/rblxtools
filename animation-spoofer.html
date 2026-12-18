@@ -2148,6 +2148,7 @@
           slide.subtitle || "Preview loaded and ready."
         );
         setDownloadButtonState(true, slide.downloadUrl, slide.fileName);
+        document.getElementById("downloadAnimationBtn").onclick = function () { if (this.hasAttribute("download")) window.RBLXToolsQuestActivity?.("animation_download"); };
         updateArrowState();
         updateSlideCount();
         scheduleEmbedHeightReport();
@@ -2174,6 +2175,7 @@
             const link = document.createElement("a");
             link.href = slide.downloadUrl;
             link.download = slide.fileName;
+            window.RBLXToolsQuestActivity?.("animation_download");
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);

@@ -1010,7 +1010,7 @@ function recordUGCExperience(responses, userId, item, updatedAt = null) {
   };
 }
 
-function readPersistentAIUGCHistory() {
+function readPersistentAIUGCHistory({ archive = true } = {}) {
   try {
     ensureAIUGCHistoryDirectory();
     if (!fs.existsSync(AI_UGC_HISTORY_PATH)) return { users: {} };
@@ -1022,7 +1022,7 @@ function readPersistentAIUGCHistory() {
       for (const item of Array.isArray(users[userId]) ? users[userId] : []) {
         recordUGCExperience(experiences, userId, item);
       }
-      archiveAIUGCCommunityAssets(userId, users[userId]);
+      if (archive) archiveAIUGCCommunityAssets(userId, users[userId]);
       users[userId] = pruneAIUGCHistory(users[userId]);
     });
     return { users, experiences, removed: payload.removed || {} };
@@ -1357,18 +1357,32 @@ function archiveAIUGCCommunityAssets(userId, items) {
   writeAIUGCCommunityState(state);
 }
 
-function getPublicAIUGCItems() {
-  const users = readPersistentAIUGCHistory().users || {};
-  const state = readAIUGCCommunityState();
+// Reuse only public asset metadata. Check both atomic files on every lookup
+// so edits and moderation invalidate the index across PM2 processes.
+let publicAssetIndex;
+function getPublicAssetIndex(communityState) {
+  const stamp = [AI_UGC_HISTORY_PATH, AI_UGC_COMMUNITY_PATH].map((file) => {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    return stat ? [stat.ino, stat.mtimeMs, stat.size].join(":") : "-";
+  }).join("/");
+  if (publicAssetIndex?.stamp === stamp) return publicAssetIndex;
+  const users = readPersistentAIUGCHistory({ archive: false }).users || {};
+  const state = communityState || readAIUGCCommunityState();
   const deletedAssets = state.deletedAssets || {};
   const archivedAssets = Object.values(state.assets || {}).map((item) => ({ ...item, creatorId: item.creatorId || "" }));
   const historyAssets = Object.keys(users).flatMap((userId) => (Array.isArray(users[userId]) ? users[userId] : []).map((item) => ({ ...item, creatorId: userId })));
-  return Object.values([...archivedAssets, ...historyAssets].reduce((assets, item) => {
+  const items = Object.values([...archivedAssets, ...historyAssets].reduce((assets, item) => {
     if (item?.id && !deletedAssets[String(item.id)]) assets[String(item.id)] = item;
     return assets;
   }, {}))
     .filter((item) => item.public === true)
     .sort((left, right) => Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0));
+  publicAssetIndex = { stamp, items, byId: new Map(items.map((item) => [String(item.id), item])) };
+  return publicAssetIndex;
+}
+
+function getPublicAIUGCItems() {
+  return getPublicAssetIndex().items;
 }
 
 const COMMUNITY_POST_CATEGORIES = new Set(["announcement", "changelog", "known-issue", "bug-report", "feedback", "q-and-a"]);
@@ -8654,6 +8668,7 @@ app.post("/auth/login", async (req, res) => {
     const freshUser = (await getAuthUserById(user.id)) || user;
     const token = createAuthToken(freshUser);
     setAuthCookie(req, res, token);
+    trackDailyQuest(freshUser, "quest_login", "session");
 
     return res.json({
       ok: true,
@@ -8724,6 +8739,7 @@ app.get("/auth/me", async (req, res) => {
     // One idempotent event per UTC day. Refreshing the page cannot extend a
     // streak or earn additional XP.
     const membership = await resolveMembershipSnapshot(resolvedUser);
+    trackDailyQuest(resolvedUser, "quest_login", "session");
     rewardsEngine.recordActivity({ userId: resolvedUser.id, sourceKey: `daily-login:${resolvedUser.id}:${getTodayDate()}`, action: "daily_login", title: "Daily activity", amount: rewardsEngine.getConfig().xp.dailyLogin, note: "Authenticated account activity", xpMultiplier: getPaidXpMultiplier(membership) });
     const deviceId = getRequestDeviceId(req);
     if (deviceId) {
@@ -9824,6 +9840,7 @@ app.get("/api/members/:userId", async (req, res) => {
     if (!user) return res.status(404).json({ error: "This member is unavailable." });
     const membership = getEffectiveMembership(user);
     if (String(viewer?.id || "") === memberId) trackDailyQuest(user, "profile_view", "self");
+    else if (viewer && req.query.profileView === "1") trackDailyQuest(viewer, "member_profile_view", memberId);
     // A profile must stay public even if the rewards store is momentarily
     // unavailable during a restart; level display can safely fall back.
     let rewards = null;
@@ -9914,12 +9931,12 @@ app.post("/api/members/:userId/comments", async (req, res) => {
   } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not post this profile comment." }); }
 });
 
-function buildAIUGCCommunityItem(item, post, viewer) {
+function buildAIUGCCommunityItem(item, post, viewer, profiles = readCommunityProfiles()) {
   const ratings = Object.values(post.ratings).map(Number).filter((value) => value >= 1 && value <= 5);
   const votes = Object.values(post.votes);
   const tips = post.tips.reduce((total, tip) => total + Math.max(0, Number(tip?.amount) || 0), 0);
   const viewerId = String(viewer?.id || "");
-  const sharedAvatarUrl = readCommunityProfiles()[String(item.creatorId || "")]?.avatarUrl;
+  const sharedAvatarUrl = profiles[String(item.creatorId || "")]?.avatarUrl;
   return {
     ...(item.batchId ? { batchId: item.batchId, batchIndex: item.batchIndex } : {}),
     id: item.id, title: item.title, thumbnailUrl: `/api/ugc/community/${encodeURIComponent(item.id)}/cover`, assetType: item.assetType, textured: item.textured,
@@ -9936,14 +9953,24 @@ function buildAIUGCCommunityItem(item, post, viewer) {
 }
 
 function findPublicAIUGCItem(taskId) {
-  return getPublicAIUGCItems().find((item) => String(item.id) === String(taskId));
+  return getPublicAssetIndex().byId.get(String(taskId));
 }
 
 app.get("/api/ugc/community", async (req, res) => {
   const viewer = await getOptionalCommunityUser(req);
   const state = readAIUGCCommunityState();
-  const items = getPublicAIUGCItems().map((item) => buildAIUGCCommunityItem(item, getAIUGCCommunityPost(state, String(item.id)), viewer));
-  return res.json({ ok: true, items, viewerId: viewer?.id || null, canManageAll: Boolean(viewer && isAdminUser(viewer)) });
+  const profiles = readCommunityProfiles();
+  const items = getPublicAssetIndex(state).items.map((item) =>
+    buildAIUGCCommunityItem(item, getAIUGCCommunityPost(state, String(item.id)), viewer, profiles));
+  const canManageAll = Boolean(viewer && isAdminUser(viewer));
+  res.set("Cache-Control", "private, no-store");
+  return res.json({ ok: true, items, viewerId: viewer?.id || null, canManageAll,
+    viewer: viewer ? {
+      id: String(viewer.id), name: cleanText(viewer.display_name || viewer.username || viewer.email?.split("@")[0] || "Member", 80),
+      avatarUrl: getCommunityAvatarUrl(viewer, profiles), bio: getCommunityProfileRecord(viewer).bio,
+      plan: String(getEffectiveMembership(viewer)?.plan || "free").toLowerCase(), canManageAll,
+    } : null,
+  });
 });
 
 // Meshy cover links are signed and can reject direct browser requests. Proxy the
@@ -9960,7 +9987,8 @@ app.get("/api/ugc/community/:taskId/cover", async (req, res) => {
       const contentType = inferAIUGCCoverMimeType(buffer, response.headers.get("content-type") || "");
       return contentType && buffer.length <= 12 * 1024 * 1024 ? { buffer, contentType } : null;
     };
-    let coverResponse = readStoredAIUGCCover(item.creatorId, item.id) || await loadCover(String(item.thumbnailUrl || "").trim());
+    const storedCover = readStoredAIUGCCover(item.creatorId, item.id);
+    let coverResponse = storedCover || await loadCover(String(item.thumbnailUrl || "").trim());
     // Meshy thumbnail URLs are temporary. If an older link has expired (or was
     // never stored), request the current task thumbnail before showing a fallback.
     if (!coverResponse) {
@@ -9973,7 +10001,7 @@ app.get("/api/ugc/community/:taskId/cover", async (req, res) => {
       }
     }
     if (!coverResponse) throw new Error("The model cover is unavailable.");
-    if (!readStoredAIUGCCover(item.creatorId, item.id)) coverResponse = storeAIUGCCover(item.creatorId, item.id, coverResponse.buffer) || coverResponse;
+    if (!storedCover) coverResponse = storeAIUGCCover(item.creatorId, item.id, coverResponse.buffer) || coverResponse;
     res.setHeader("Cache-Control", "public, max-age=600");
     res.type(coverResponse.contentType);
     return res.send(coverResponse.buffer);
@@ -10036,6 +10064,7 @@ app.post("/api/ugc/community/:taskId/feedback", async (req, res) => {
     const href = `./community#asset-${encodeURIComponent(taskId)}`;
     if (post.votes[String(user.id)] === "like") addCommunityNotification({ recipientId: item.creatorId, actor: user, category: "like", title: `${communityActorName(user)} liked your AI asset.`, href });
     trackDailyQuest(user, "creation_feedback", taskId);
+    if (vote === "like" && post.votes[String(user.id)] === "like" && item.assetType !== "game") trackDailyQuest(user, "ugc_like", taskId);
     if (rating === 5) trackDailyQuest(user, "ugc_five_stars", taskId);
     if (rating) addCommunityNotification({ recipientId: item.creatorId, actor: user, category: "rating", title: `${communityActorName(user)} rated your AI asset ${rating} out of 5 stars.`, href });
     return res.json({ ok: true, vote: String(post.votes[String(user.id)] || ""), rating: Number(post.ratings[String(user.id)] || 0) });
@@ -15310,7 +15339,11 @@ app.post("/api/rewards/daily-activity", async (req, res) => {
     const action = String(req.body?.action || "");
     const tool = questTool(req.body?.tool);
     const id = cleanText(req.body?.id, 120);
-    if (["tool_share", "tool_search", "tool_bookmark", "tutorial_watch"].includes(action) && tool) {
+    if (action === "announcement_view") {
+      trackDailyQuest(user, action, "announcement");
+    } else if (action === "template_download" || action === "animation_download") {
+      trackDailyQuest(user, action, "download");
+    } else if (["tool_share", "tool_search", "tool_bookmark", "tutorial_watch"].includes(action) && tool) {
       trackDailyQuest(user, action, tool);
     } else if (action === "tool_use" && tool === "robux-calculator" && /^[a-f0-9-]{36}$/i.test(id)) {
       trackDailyQuest(user, action, `${tool}:${id}`, { tool });

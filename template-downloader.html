@@ -1846,6 +1846,7 @@
       }
       downloadBtn.hidden = false;
       catalogBtn.hidden = !isCatalogPreview;
+      downloadBtn.onclick = isCatalogPreview ? null : function () { window.RBLXToolsQuestActivity?.("template_download"); };
       if (isCatalogPreview) {
         downloadBtn.href = activeSlide.url;
         downloadBtn.download = "roblox-catalog-preview-" + activeSlide.id + ".png";
@@ -1870,6 +1871,7 @@
           const link = document.createElement("a");
           link.href = slide.url;
           link.download = "roblox-template-" + slide.id + ".png";
+          if (slide.previewKind !== "catalog-preview") window.RBLXToolsQuestActivity?.("template_download");
           document.body.appendChild(link);
           link.click();
           document.body.removeChild(link);
