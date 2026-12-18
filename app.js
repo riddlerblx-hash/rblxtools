@@ -1448,7 +1448,7 @@ function writeCommunityNotifications(state) {
 }
 
 function communityActorName(user) {
-  return cleanText(user?.display_name || user?.username || user?.email?.split("@")[0] || "A member", 80);
+  return user ? getVerifiedMemberDisplayName(user, readCommunityProfiles()[user.id]?.displayName) : "A member";
 }
 
 function addCommunityNotification({ recipientId, actor, category, title, href }) {
@@ -2866,6 +2866,7 @@ function readReferralProgram() {
   return {
     referrals: Array.isArray(state.referrals) ? state.referrals : [],
     attributions: Array.isArray(state.attributions) ? state.attributions : [],
+    registrationCodes: Array.isArray(state.registrationCodes) ? state.registrationCodes : [],
     commissions: Array.isArray(state.commissions) ? state.commissions : [],
     payoutRequests: Array.isArray(state.payoutRequests) ? state.payoutRequests : [],
     referralSessions: Array.isArray(state.referralSessions) ? state.referralSessions : [],
@@ -2918,6 +2919,7 @@ function writeReferralProgram(state) {
   writeJsonFile(REFERRAL_PROGRAM_PATH, {
     referrals: (state.referrals || []).slice(-10000),
     attributions: (state.attributions || []).slice(-25000),
+    registrationCodes: state.registrationCodes || [],
     commissions: (state.commissions || []).slice(-25000),
     payoutRequests: (state.payoutRequests || []).slice(-10000),
     referralSessions: (state.referralSessions || []).slice(-25000),
@@ -2933,6 +2935,52 @@ function normalizeReferralCode(value) {
 
 function findReferralByCode(state, code) {
   return (state?.referrals || []).find((entry) => entry.code === code || entry.customCode === code) || null;
+}
+
+// Account registration claims are separate from purchase commission records.
+function getRegistrationReferral(user, state = readReferralProgram()) {
+  const userId = String(user.id);
+  const claim = state.registrationCodes.find(entry => String(entry.userId) === userId);
+  const created = Date.parse(user.created_at);
+  const expires = created + 30 * 86400000;
+  const optedOut = claim && state.referralOptOuts.some(entry =>
+    String(entry.buyerUserId) === userId && String(entry.referrerUserId) === String(claim.referrerUserId));
+  const owner = claim && state.referrals.find(entry => String(entry.userId) === String(claim.referrerUserId));
+  return {
+    code: claim?.code || "",
+    activeCode: owner && !optedOut ? (findReferralByCode(state, claim.code)?.userId === owner.userId ? claim.code : owner.code) : "",
+    eligible: !claim && Number.isFinite(expires) && Date.now() < expires,
+    expiresAt: Number.isFinite(expires) ? new Date(expires).toISOString() : null,
+  };
+}
+
+async function validateRegistrationReferral(value, userId = "") {
+  if (!String(value || "").trim()) return null;
+  const details = await validateWheelReferralCode(readReferralProgram(), userId, value);
+  if (!details) {
+    const error = new Error("Enter a valid affiliate code from another creator.");
+    error.statusCode = 400;
+    throw error;
+  }
+  return details;
+}
+
+function saveRegistrationReferral(user, details) {
+  const state = readReferralProgram();
+  if (!getRegistrationReferral(user, state).eligible) {
+    const error = new Error("Affiliate codes can be added once, within 30 days of signing up.");
+    error.statusCode = 409;
+    throw error;
+  }
+  const referral = state.referrals.find(entry => String(entry.userId) === String(details.referral.userId));
+  if (!referral || String(referral.userId) === String(user.id)) {
+    const error = new Error("That affiliate code is no longer available.");
+    error.statusCode = 400;
+    throw error;
+  }
+  state.registrationCodes.push({ userId: String(user.id), referrerUserId: String(referral.userId), code: details.code, createdAt: new Date().toISOString() });
+  writeReferralProgram(state);
+  return getRegistrationReferral(user, state);
 }
 
 // Wheel odds are deliberately selected in two steps: first the rarity, then
@@ -3855,12 +3903,15 @@ function getEffectiveMembership(row) {
 }
 
 function buildPublicUser(row) {
+  const displayName = getVerifiedMemberDisplayName(row, readCommunityProfiles()[row.id]?.displayName);
   const membership = getEffectiveMembership(row);
   const admin = isAdminUser(row);
   const rewards = rewardsEngine.getMemberSummary(row.id);
   return {
     id: row.id,
     email: row.email,
+    displayName,
+    username: displayName,
     isAdmin: admin,
     plan: membership.plan,
     premiumActive: membership.premiumActive,
@@ -4558,13 +4609,14 @@ async function buildResolvedPublicUser(row) {
   }
 
   const membership = await resolveMembershipSnapshot(row);
+  const displayName = getVerifiedMemberDisplayName(row, readCommunityProfiles()[row.id]?.displayName);
   const admin = isAdminUser(row);
   const rewards = rewardsEngine.getMemberSummary(row.id);
   return {
     id: row.id,
     email: row.email,
-    displayName: getVerifiedMemberDisplayName(row),
-    username: getVerifiedMemberDisplayName(row),
+    displayName,
+    username: displayName,
     isAdmin: admin,
     plan: membership.plan,
     premiumActive: membership.premiumActive,
@@ -4648,7 +4700,7 @@ async function getAuthUserById(userId) {
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 }
 
-async function createAuthUser(email, password) {
+async function createAuthUser(email, password, displayName = "", affiliate = null) {
   const normalizedEmail = normalizeEmail(email);
   const nowIso = new Date().toISOString();
   const payload = filterOptionalAuthColumns({
@@ -4704,15 +4756,14 @@ async function createAuthUser(email, password) {
       insertPayload = filterOptionalAuthColumns(insertPayload);
     }
   }
-  if (Array.isArray(rows) && rows[0]) {
-    return rows[0];
+  const createdUser = (Array.isArray(rows) ? rows[0] : rows) || payload;
+  if (displayName) {
+    const profiles = readCommunityProfiles();
+    profiles[createdUser.id] = { ...(profiles[createdUser.id] || {}), displayName };
+    writeCommunityProfiles(profiles);
   }
-
-  if (rows && typeof rows === "object") {
-    return rows;
-  }
-
-  return payload;
+  if (affiliate) saveRegistrationReferral(createdUser, affiliate);
+  return createdUser;
 }
 
 async function tryPersistGoogleIdentity(userId, googleProfile) {
@@ -8370,6 +8421,28 @@ app.get("/referrals/me", async (req, res) => {
   }
 });
 
+app.get("/referrals/registration", async (req, res) => {
+  try {
+    const user = await requireAuthenticatedUser(req);
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({ ok: true, registration: getRegistrationReferral(user) });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.message || "Could not load your affiliate code." });
+  }
+});
+
+app.post("/referrals/registration", async (req, res) => {
+  try {
+    const user = await requireAuthenticatedUser(req);
+    if (!getRegistrationReferral(user).eligible) return res.status(409).json({ error: "Affiliate codes can be added once, within 30 days of signing up." });
+    const details = await validateRegistrationReferral(req.body?.code, user.id);
+    if (!details) return res.status(400).json({ error: "Enter an affiliate code." });
+    return res.json({ ok: true, registration: saveRegistrationReferral(user, details) });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.message || "Could not save your affiliate code." });
+  }
+});
+
 app.get("/referrals/lookup", async (req, res) => {
   try {
     const code = normalizeReferralCode(req.query?.code);
@@ -8602,6 +8675,9 @@ app.post("/auth/signup", async (req, res) => {
 
     const email = normalizeEmail(req.body?.email);
     const password = String(req.body?.password || "");
+    const displayName = cleanText(req.body?.displayName, 80);
+    if (!displayName || /^guest$/i.test(displayName)) return res.status(400).json({ error: "Enter a display name (other than Guest)." });
+    if (password !== String(req.body?.confirmPassword || "")) return res.status(400).json({ error: "Passwords do not match." });
 
     if (!validateAuthEmail(email)) {
       return res.status(400).json({ error: "Enter a valid email address." });
@@ -8631,7 +8707,8 @@ app.post("/auth/signup", async (req, res) => {
       return res.status(409).json({ error: "An account already exists for that email." });
     }
 
-    const createdUser = await createAuthUser(email, password);
+    const affiliate = await validateRegistrationReferral(req.body?.affiliateCode);
+    const createdUser = await createAuthUser(email, password, displayName, affiliate);
     const token = createAuthToken(createdUser);
     setAuthCookie(req, res, token);
 
@@ -8692,7 +8769,10 @@ app.post("/auth/google", async (req, res) => {
 
     if (!user) {
       const generatedPassword = randomBytes(24).toString("hex");
-      user = await createAuthUser(googleProfile.email, generatedPassword);
+      const affiliate = await validateRegistrationReferral(req.body?.affiliateCode);
+      const displayName = cleanText(req.body?.displayName, 80);
+      if (/^guest$/i.test(displayName)) return res.status(400).json({ error: "Enter a display name other than Guest." });
+      user = await createAuthUser(googleProfile.email, generatedPassword, displayName, affiliate);
     }
 
     const persistedGoogleUser = await tryPersistGoogleIdentity(user.id, googleProfile);
@@ -14200,7 +14280,7 @@ function emitToolActivity() {
 function getActionTargetLabel(user) {
   const emailName = String(user?.email || "").split("@")[0].trim();
   const metadata = user?.user_metadata || user?.raw_user_meta_data || user?.metadata || {};
-  return cleanText(user?.display_name || user?.displayName || user?.username || user?.name || user?.full_name || user?.fullName || metadata?.display_name || metadata?.displayName || metadata?.username || metadata?.full_name || metadata?.fullName || metadata?.name || emailName || user?.id || "Member", displayNameLength) || "Member";
+  return cleanText(readCommunityProfiles()[user?.id]?.displayName || user?.display_name || user?.displayName || user?.username || user?.name || user?.full_name || user?.fullName || metadata?.display_name || metadata?.displayName || metadata?.username || metadata?.full_name || metadata?.fullName || metadata?.name || emailName || user?.id || "Member", displayNameLength) || "Member";
 }
 
 function formatDurationLabel(totalSeconds) {

@@ -1447,6 +1447,7 @@
     #rbtools-account-overview .acct-referral-balance-grid span { display: block; color: #9ac3c4; font-size: 10px; font-weight: 900; letter-spacing: .5px; text-transform: uppercase; }
     #rbtools-account-overview .acct-referral-balance-grid strong { display: block; margin-top: 5px; color: #8ffff0; font-size: clamp(16px, 1.6vw, 20px); overflow-wrap: anywhere; }
     #rbtools-account-overview .acct-referral-link-row { display: flex; gap: 8px; margin: 7px 0 8px; }
+    #rbtools-account-overview .acct-referral-link-row[hidden] { display: none; }
     #rbtools-account-overview .acct-referral-link-row .acct-input { min-width: 0; flex: 1; }
     #rbtools-account-overview .acct-referral-link-row .acct-button { flex: 0 0 auto; }
     #rbtools-account-overview .acct-referral-code-wrap { position:relative; }
@@ -1881,6 +1882,15 @@
                     <div id="acctReferralStatus" class="acct-status">Loading referral program...</div>
                   </section>
 
+                  <section class="acct-block" data-account-section="referrals">
+                    <h3 class="acct-section-title">Your affiliate code</h3>
+                    <p class="acct-section-copy">If a creator referred you, you can enter their code within 30 days of signing up.</p>
+                    <div class="acct-referral-link-row" id="acctRegistrationReferralForm" hidden>
+                      <input class="acct-input" id="acctRegistrationReferralCode" type="text" maxlength="20" placeholder="Affiliate code" autocomplete="off" aria-label="Affiliate code">
+                      <button class="acct-button secondary" id="acctRegistrationReferralSave" type="button">Apply</button>
+                    </div>
+                    <div class="acct-status" id="acctRegistrationReferralStatus" role="status">Loading account eligibility...</div>
+                  </section>
                   <section class="acct-block" data-account-section="referrals">
                     <div class="acct-section-kicker">Payouts</div>
                     <h3 class="acct-section-title">Withdrawal history</h3>
@@ -2565,8 +2575,40 @@
         }
       }
 
+      function renderRegistrationReferral(registration) {
+        var form = document.getElementById("acctRegistrationReferralForm");
+        var status = document.getElementById("acctRegistrationReferralStatus");
+        form.hidden = !registration.eligible;
+        setStatus(status, registration.code ? "Affiliate code applied: " + registration.code : registration.eligible
+          ? "Available until " + new Date(registration.expiresAt).toLocaleDateString() + "."
+          : "Your 30-day affiliate code entry period has ended.", "");
+      }
+
+      async function loadRegistrationReferral() {
+        try {
+          var data = await apiRequest("/referrals/registration", { method: "GET" });
+          renderRegistrationReferral(data.registration);
+        } catch (error) {
+          setStatus(document.getElementById("acctRegistrationReferralStatus"), error.message, "error");
+        }
+      }
+
+      async function saveRegistrationReferral() {
+        var button = document.getElementById("acctRegistrationReferralSave");
+        var code = document.getElementById("acctRegistrationReferralCode").value.trim();
+        if (!code) return setStatus(document.getElementById("acctRegistrationReferralStatus"), "Enter an affiliate code.", "error");
+        button.disabled = true;
+        try {
+          var data = await apiRequest("/referrals/registration", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code }) });
+          renderRegistrationReferral(data.registration);
+        } catch (error) {
+          setStatus(document.getElementById("acctRegistrationReferralStatus"), error.message, "error");
+        } finally { button.disabled = false; }
+      }
+
       async function loadReferralDashboard() {
         if (!state.user || !state.user.id) return;
+        loadRegistrationReferral();
         try {
           var payload = await apiRequest("/referrals/me", { method: "GET" });
           renderReferralDashboard(payload && payload.referral);
@@ -4091,6 +4133,7 @@
       if (els.acctOpenPlansButton) {
         els.acctOpenPlansButton.addEventListener("click", function () { redirectTop(PLANS_PAGE_URL); });
       }
+      document.getElementById("acctRegistrationReferralSave").addEventListener("click", saveRegistrationReferral);
       if (els.acctReferralCopyButton) els.acctReferralCopyButton.addEventListener("click", copyReferralLink);
       if (els.acctReferralCustomCodeButton) els.acctReferralCustomCodeButton.addEventListener("click", saveReferralCustomCode);
       if (els.acctReferralPeopleView) els.acctReferralPeopleView.addEventListener("click", function () { if (els.acctReferralPeopleModal) els.acctReferralPeopleModal.classList.add("is-open"); });

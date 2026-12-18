@@ -362,7 +362,6 @@
   // new page.  A navigation must never briefly render a signed-in member as a
   // guest just because that background request has not completed yet.
   var SESSION_SNAPSHOT_KEY = "rblxtools_verified_session_snapshot";
-  var AUTH_MODE_KEY = "rblxtools_auth_mode";
   var PLUS_STATUS_KEY = "rblxtools_plus_cache";
   var PROFILE_KEY = "rblxtools_profile_overview";
   var DEVICE_KEY = "rblxtools_device_id";
@@ -457,7 +456,7 @@
     authSwitchPrompt: null,
     authSwitchButton: null,
     authReturnUrl: "",
-    authMode: "login",
+    authMode: "signup",
     authGoogleClientId: "",
     lastViewedProfileUserId: "",
     moderationCountdownTimer: null,
@@ -2703,30 +2702,33 @@
         '</div>' +
         '<div class="rblx-shell-auth-overlay" id="rblxShellAuthOverlay" aria-hidden="true">' +
           '<div class="rblx-shell-auth-modal" id="rblxShellAuthModal" role="dialog" aria-modal="true" aria-labelledby="rblxShellAuthTitle">' +
-            '<button class="rblx-shell-auth-close" type="button" id="rblxShellAuthClose" aria-label="Close login">×</button>' +
-            '<h3 class="rblx-shell-auth-title" id="rblxShellAuthTitle">Welcome back - sign in</h3>' +
-            '<p class="rblx-shell-auth-copy" id="rblxShellAuthCopy">Sign in to keep your tools, membership, and account access connected.</p>' +
+            '<button class="rblx-shell-auth-close" type="button" id="rblxShellAuthClose" aria-label="Close account dialog">×</button>' +
+            '<h3 class="rblx-shell-auth-title" id="rblxShellAuthTitle">Create your account</h3>' +
+            '<p class="rblx-shell-auth-copy" id="rblxShellAuthCopy">Create an account to connect your tools, membership, and purchases to one profile.</p>' +
             '<div class="rblx-shell-auth-google hidden" id="rblxShellAuthGoogleSection">' +
               '<div class="rblx-shell-auth-google-wrap" id="rblxShellAuthGoogleWrap"></div>' +
               '<div class="rblx-shell-auth-google-note" id="rblxShellAuthGoogleNote"></div>' +
             '</div>' +
             '<div class="rblx-shell-auth-divider hidden" id="rblxShellAuthDivider"><span>or</span></div>' +
             '<form class="rblx-shell-auth-form" id="rblxShellAuthForm">' +
+              '<label class="rblx-shell-auth-field" data-signup-only><span>Display name</span><input id="rblxShellAuthDisplayName" type="text" name="displayName" autocomplete="nickname" maxlength="80" placeholder="Your display name" required /></label>' +
               '<label class="rblx-shell-auth-field">' +
                 '<span>Email</span>' +
-                '<input id="rblxShellAuthEmail" type="email" autocomplete="email" placeholder="you@example.com" />' +
+                '<input id="rblxShellAuthEmail" name="email" required type="email" autocomplete="email" placeholder="you@example.com" />' +
               '</label>' +
               '<label class="rblx-shell-auth-field">' +
                 '<span>Password</span>' +
                 '<div class="rblx-shell-auth-password-wrap">' +
-                  '<input id="rblxShellAuthPassword" type="password" autocomplete="current-password" placeholder="Enter your password" />' +
+                  '<input id="rblxShellAuthPassword" name="password" required type="password" autocomplete="new-password" placeholder="Enter your password" />' +
                   '<button class="rblx-shell-auth-password-toggle" type="button" id="rblxShellAuthTogglePassword">Show</button>' +
                 '</div>' +
               '</label>' +
-              '<div class="rblx-shell-auth-status" id="rblxShellAuthStatus"></div>' +
-              '<button class="rblx-shell-btn is-primary rblx-shell-auth-submit" type="submit" id="rblxShellAuthSubmit">Sign In</button>' +
+              '<label class="rblx-shell-auth-field" data-signup-only><span>Confirm password</span><input id="rblxShellAuthConfirmPassword" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Re-enter your password" required /></label>' +
+              '<label class="rblx-shell-auth-field" data-signup-only><span>Affiliate code (optional)</span><input id="rblxShellAuthAffiliateCode" name="affiliateCode" type="text" maxlength="20" autocomplete="off" placeholder="Enter a creator code" aria-describedby="rblxShellAuthAffiliateHelp" /><small id="rblxShellAuthAffiliateHelp" class="rblx-shell-auth-field-help">Optional. You can add an affiliate code in your account within 30 days of signing up.</small></label>' +
+              '<div class="rblx-shell-auth-status" id="rblxShellAuthStatus" role="status" aria-live="polite"></div>' +
+              '<button class="rblx-shell-btn is-primary rblx-shell-auth-submit" type="submit" id="rblxShellAuthSubmit">Create Account</button>' +
             '</form>' +
-            '<div class="rblx-shell-auth-switch" id="rblxShellAuthSwitchPrompt">New to RBLXTools? <button type="button" id="rblxShellAuthSwitchButton">Start here</button></div>' +
+            '<div class="rblx-shell-auth-switch" id="rblxShellAuthSwitchPrompt">Already have an account? <button type="button" id="rblxShellAuthSwitchButton">Login</button></div>' +
           '</div>' +
           buildModalAdRailsMarkup() +
         '</div>' +
@@ -3877,12 +3879,6 @@
     }
   }
 
-  function saveAuthMode(mode) {
-    try {
-      localStorage.setItem(AUTH_MODE_KEY, mode === "signup" ? "signup" : "login");
-    } catch (_error) {}
-  }
-
   function loadGoogleScript() {
     if (window.google && window.google.accounts && window.google.accounts.id) {
       return Promise.resolve();
@@ -3913,7 +3909,14 @@
 
   function setAuthMode(mode) {
     shellState.authMode = mode === "signup" ? "signup" : "login";
-    saveAuthMode(shellState.authMode);
+    var signup = shellState.authMode === "signup";
+    if (shellState.authForm) {
+      shellState.authForm.querySelectorAll("[data-signup-only]").forEach(function (field) {
+        field.hidden = !signup;
+        field.querySelector("input").disabled = !signup;
+      });
+    }
+    if (!signup && shellState.authConfirmPassword) shellState.authConfirmPassword.value = "";
     if (shellState.authLoginTab) {
       shellState.authLoginTab.classList.toggle("is-active", shellState.authMode === "login");
     }
@@ -3937,7 +3940,7 @@
     }
     if (shellState.authSwitchPrompt && shellState.authSwitchButton) {
       shellState.authSwitchPrompt.firstChild.textContent = shellState.authMode === "signup" ? "Already have an account? " : "New to RBLXTools? ";
-      shellState.authSwitchButton.textContent = shellState.authMode === "signup" ? "Sign in" : "Start here";
+      shellState.authSwitchButton.textContent = shellState.authMode === "signup" ? "Login" : "Sign Up";
     }
     if (shellState.authGoogleNote) {
       shellState.authGoogleNote.textContent = shellState.authMode === "signup"
@@ -3961,9 +3964,10 @@
   function openAuthModal(options) {
     options = options || {};
     if (!shellState.authOverlay || !shellState.authModal) return;
-    var mode = options.mode || shellState.authMode || readRawStorage(AUTH_MODE_KEY) || "login";
     shellState.authReturnUrl = getSafeAuthReturnUrl(options.returnTo);
-    setAuthMode(mode);
+    setAuthMode("signup");
+    if (shellState.authConfirmPassword) shellState.authConfirmPassword.value = "";
+    if (shellState.authAffiliateCode) shellState.authAffiliateCode.value = getReferralCode();
     if (shellState.authPassword) {
       shellState.authPassword.value = "";
       shellState.authPassword.type = "password";
@@ -3984,9 +3988,8 @@
       shellState.authEmail.value = String(cachedUser && cachedUser.email || "").trim();
     }
     window.setTimeout(function () {
-      if (shellState.authEmail) {
-        shellState.authEmail.focus();
-      }
+      if (shellState.authMode === "signup" && shellState.authDisplayName) shellState.authDisplayName.focus();
+      else if (shellState.authEmail) shellState.authEmail.focus();
     }, 40);
     loadAuthGoogleConfig();
   }
@@ -4077,6 +4080,16 @@
       return;
     }
 
+    var signup = shellState.authMode === "signup";
+    var payload = { email: email, password: password };
+    if (signup) {
+      payload.displayName = String(shellState.authDisplayName.value || "").trim();
+      payload.confirmPassword = shellState.authConfirmPassword.value;
+      payload.affiliateCode = String(shellState.authAffiliateCode.value || "").trim();
+      if (!payload.displayName) return setAuthStatus("Enter a display name.", "error");
+      if (password.length < 8 || password.length > 72) return setAuthStatus("Password must be between 8 and 72 characters.", "error");
+      if (password !== payload.confirmPassword) return setAuthStatus("Passwords do not match.", "error");
+    }
     shellState.authSubmit.disabled = true;
     setAuthStatus(shellState.authMode === "signup" ? "Creating your account..." : "Signing you in...", "");
 
@@ -4084,7 +4097,7 @@
       var result = await authApiRequest(shellState.authMode === "signup" ? "/auth/signup" : "/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email, password: password })
+        body: JSON.stringify(payload)
       });
       finishAuthSuccess(result, shellState.authMode === "signup" ? "Account created. Redirecting..." : "Login successful. Redirecting...");
     } catch (error) {
@@ -4113,7 +4126,7 @@
       var result = await authApiRequest("/auth/google", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken: response.credential })
+        body: JSON.stringify({ idToken: response.credential, displayName: shellState.authMode === "signup" ? String(shellState.authDisplayName.value || "").trim() : "", affiliateCode: shellState.authMode === "signup" ? String(shellState.authAffiliateCode.value || "").trim() : "" })
       });
       finishAuthSuccess(result, "Google sign-in successful. Redirecting...");
     } catch (error) {
@@ -4176,6 +4189,9 @@
     shellState.authCopy = document.getElementById("rblxShellAuthCopy");
     shellState.authSubmit = document.getElementById("rblxShellAuthSubmit");
     shellState.authEmail = document.getElementById("rblxShellAuthEmail");
+    shellState.authDisplayName = document.getElementById("rblxShellAuthDisplayName");
+    shellState.authConfirmPassword = document.getElementById("rblxShellAuthConfirmPassword");
+    shellState.authAffiliateCode = document.getElementById("rblxShellAuthAffiliateCode");
     shellState.authPassword = document.getElementById("rblxShellAuthPassword");
     shellState.authTogglePassword = document.getElementById("rblxShellAuthTogglePassword");
     shellState.authStatus = document.getElementById("rblxShellAuthStatus");
@@ -4185,7 +4201,7 @@
     shellState.authDivider = document.getElementById("rblxShellAuthDivider");
     shellState.authSwitchPrompt = document.getElementById("rblxShellAuthSwitchPrompt");
     shellState.authSwitchButton = document.getElementById("rblxShellAuthSwitchButton");
-    shellState.authMode = readRawStorage(AUTH_MODE_KEY) === "signup" ? "signup" : "login";
+    shellState.authMode = "signup";
 
     if (shellState.authClose) {
       shellState.authClose.addEventListener("click", closeAuthModal);
@@ -4222,12 +4238,10 @@
     });
 
     document.addEventListener("click", function (event) {
-      var trigger = event.target && event.target.closest && event.target.closest('a[href="./login"], a[href="./login.html"], a[href*="./login?"], a[href="/login"], a[href="/login.html"], a[href*="/login?"]');
+      var trigger = event.target && event.target.closest && event.target.closest('a[href="./login"], a[href="./login.html"], a[href*="./login?"], a[href="/login"], a[href="/login.html"], a[href*="/login?"], a[href="./signup"], a[href="/signup"], a[href="./signup.html"], a[href="/signup.html"]');
       if (!trigger) return;
       event.preventDefault();
-      var href = trigger.getAttribute("href") || "";
-      var mode = href.indexOf("mode=signup") !== -1 ? "signup" : "login";
-      openAuthModal({ mode: mode, returnTo: getCleanCurrentUrl() });
+      openAuthModal({ mode: "signup", returnTo: getCleanCurrentUrl() });
     });
 
     window.RBLXToolsAuthModal = {

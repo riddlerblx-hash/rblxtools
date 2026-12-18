@@ -6299,3 +6299,13 @@ button:is([data-game-rating], [data-ugc-rating], [data-community-rating], [data-
     filter: drop-shadow(0 0 4px #ffd34d80);
   }
 }
+
+/* Shared search and registration controls. */
+.rblx-header-search { background: #142338; }
+.rblx-header-search:focus-within { background: #142338; }
+html body .rblx-header-search > input#rblxHeaderSearchInput, html body .rblx-header-search > span { background: transparent !important; background-image: none !important; box-shadow: none !important; border: 0 !important; }
+.rblx-shell-auth-field[hidden] { display: none !important; }
+.rblx-shell-auth-field-help { color: #aebed3; font-size: 11px; line-height: 1.45; font-weight: 500; }
+.rblx-shell-auth-modal { max-height: calc(100dvh - 40px); overflow-y: auto; }
+.rblx-shell-auth-form { gap: 10px; }
+.rblx-shell-auth-field input { min-height: 43px; }

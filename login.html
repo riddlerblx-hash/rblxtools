@@ -11,8 +11,8 @@
   <script>
     (function () {
       var params = new URLSearchParams(window.location.search || "");
-      var mode = params.get("mode") === "signup" ? "signup" : "login";
-      var returnTo = params.get("returnTo") || document.referrer || "./index";
+      var mode = "signup";
+      var returnTo = params.get("returnTo") || params.get("next") || document.referrer || "./index";
 
       try {
         sessionStorage.setItem("rblxtools_auth_modal_pending", "1");
@@ -21,6 +21,7 @@
 
       try {
         var nextUrl = new URL(returnTo, window.location.href);
+        if (nextUrl.origin !== window.location.origin || /\/(?:login|signup)(?:\.html)?\/?$/.test(nextUrl.pathname)) nextUrl = new URL("./index", window.location.href);
         nextUrl.searchParams.set("auth", mode);
         window.location.replace(nextUrl.toString());
         return;
