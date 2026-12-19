@@ -2378,8 +2378,8 @@
       }
 
       function setGateVisible(visible) {
-        els.acctGate.style.display = "none";
-        els.acctCard.style.display = "block";
+        els.acctGate.style.display = visible ? "block" : "none";
+        els.acctCard.style.display = visible ? "none" : "block";
       }
 
       function getInitials(value) {

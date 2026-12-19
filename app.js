@@ -16094,6 +16094,43 @@ app.get(["/account", "/account.html", "/account-overview", "/account-overview.ht
   res.redirect(302, destination + (query.size ? "?" + query.toString() : ""));
 });
 
+const accountOnlyPages = {
+  "/account-settings": { title: "account settings", purpose: "manage your profile and privacy settings" },
+  "/site-settings": { title: "site settings", purpose: "personalize your RBLXTools experience", file: "site-settings.html" },
+  "/payments-billing": { title: "payments & billing", purpose: "manage your payments and subscription" },
+  "/promotions": { title: "promotions", purpose: "see which offers are available to you" },
+  "/affiliate-marketing": { title: "affiliate marketing", purpose: "get your referral link and track your earnings" },
+  "/quests-levels": { title: "quests & levels", purpose: "complete quests and track your XP" },
+  "/rake-back": { title: "rake back", purpose: "view your cashback progress" },
+  "/my-transactions": { title: "your transactions", purpose: "view your purchase and rewards history" },
+  "/bot-dashboard": { title: "the bot dashboard", purpose: "manage your Discord bot settings" },
+  "/rewards": { title: "rewards", purpose: "track your points and redeem rewards", file: "rewards.html" },
+};
+
+app.get("/affiliate", (_req, res) => res.redirect(302, "/affiliate-marketing"));
+app.get("/redeem", (_req, res) => res.redirect(302, "/rewards"));
+
+app.get(Object.keys(accountOnlyPages), async (req, res) => {
+  const page = accountOnlyPages[req.path.toLowerCase().replace(/\/$/, "")];
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-LiteSpeed-Cache-Control", "no-cache");
+  res.setHeader("Vary", "Cookie, Authorization");
+  if (getBearerToken(req)) {
+    try {
+      await requireAuthenticatedUser(req);
+      return res.sendFile(path.join(STATIC_ROOT, page.file || "account-overview.html"));
+    } catch (error) {
+      if (error.statusCode !== 401 && error.statusCode !== 403) {
+        return res.status(503).type("text").send("We couldn't verify your account right now. Please try again shortly.");
+      }
+    }
+  }
+
+  // All copy here comes from the route definitions above.
+  const title = page.title.replace(/&/g, "&amp;");
+  return res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Unlock ${title} | RBLXTools</title><link rel="stylesheet" href="/global-shell.css?v=account-access-1"></head><body class="rblx-account-access-page"><main class="rblx-account-access"><section class="rblx-shell-quests-guest" aria-labelledby="accountAccessTitle"><h1 id="accountAccessTitle">Unlock ${title}</h1><p>Sign up or log in to ${page.purpose}.</p><a href="/login">Get started</a></section></main><script defer src="/global-shell.js?v=account-access-1"></script></body></html>`);
+});
+
 app.use(express.static(STATIC_ROOT, {
   extensions: ["html"],
   setHeaders(res, filePath) {
@@ -16119,21 +16156,6 @@ app.get(["/texture-baker", "/texture-baker.html"], (_req, res) => {
     res.sendFile(path.join(STATIC_ROOT, "index.html"));
   });
 
-  // Account areas have dedicated URLs so a member can bookmark and return to
-  // the exact control they need without reopening one monolithic dashboard.
-  app.get([
-    "/account-settings",
-    "/payments-billing",
-    "/promotions",
-    "/affiliate-marketing",
-    "/quests-levels",
-    "/rake-back",
-    "/my-transactions",
-    "/bot-dashboard",
-  ], (_req, res) => {
-    res.sendFile(path.join(STATIC_ROOT, "account-overview.html"));
-  });
-  
   const PORT = process.env.PORT || 3000;
 
 httpServer.listen(PORT, () => {

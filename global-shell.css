@@ -6377,3 +6377,11 @@ html[data-rblx-theme] body #rblxShellPage .rblx-home-tool-favorite-wrap .tool-ic
 body.rblx-shell-page :is(.ugc-toast,.rblx-toast,.toast,.ai-assets-notice).is-error:is(.is-visible,.show){display:block!important;position:fixed!important;left:50%!important;right:auto!important;bottom:24px!important;top:auto!important;transform:translateX(-50%)!important;z-index:2147483647!important;max-width:min(520px,calc(100vw - 32px));padding:14px 20px!important;border:1px solid #ff6475!important;background:#481c28!important;color:#fff0f2!important;}
 
 .rblx-site-toast{overflow-wrap:anywhere;}
+
+/* Account-only pages share the guest Quests prompt and keep the full site navigation. */
+.rblx-account-access-page { margin:0; background:var(--rblx-theme-page,#0e1625); }
+.rblx-account-access { display:grid; place-items:center; box-sizing:border-box; min-height:calc(100vh - var(--shell-header-height, 88px)); min-height:calc(100dvh - var(--shell-header-height, 88px)); padding:24px; }
+.rblx-account-access .rblx-shell-quests-guest { max-width:360px; }
+.rblx-account-access h1 { margin:0; color:#f4f8ff; font:800 clamp(21px,4vw,28px)/1.25 system-ui,sans-serif; }
+.rblx-account-access p { font-size:14px; margin:10px 0 18px; }
+.rblx-account-access a:focus-visible { outline:2px solid var(--rblx-theme-accent-2,#8bd3ff); outline-offset:3px; }
