@@ -10333,29 +10333,57 @@ app.post("/api/ugc/community/:taskId/view", async (req, res) => {
 
 app.post("/api/ugc/community/:taskId/feedback", async (req, res) => {
   try {
-    const user = await requireAuthenticatedUser(req); const taskId = cleanMeshyTaskId(req.params.taskId);
+    const user = await requireAuthenticatedUser(req);
+    const taskId = cleanMeshyTaskId(req.params.taskId);
     const item = findPublicAIUGCItem(taskId);
     if (!item) return res.status(404).json({ error: "This community model is not available." });
+    const userId = String(user.id);
     const vote = ["like", "dislike"].includes(String(req.body?.vote || "")) ? String(req.body.vote) : "";
     const rating = Math.max(0, Math.min(5, Number.parseInt(req.body?.rating, 10) || 0));
     if (!vote && !rating) return res.status(400).json({ error: "Choose a reaction or rating." });
-    const state = readAIUGCCommunityState(); const post = getAIUGCCommunityPost(state, taskId);
-    // Matching a selected reaction toggles it off so the optimistic client state
-    // and the persisted community state always agree.
+    const state = readAIUGCCommunityState();
+    const post = getAIUGCCommunityPost(state, taskId);
+    const previousVote = String(post.votes[userId] || "");
+    const previousRating = Number(post.ratings[userId] || 0);
     if (vote) {
-      if (post.votes[String(user.id)] === vote) delete post.votes[String(user.id)];
-      else post.votes[String(user.id)] = vote;
+      // New clients express the desired state. Older clients retain toggle behavior.
+      const selected = typeof req.body?.selected === "boolean" ? req.body.selected : previousVote !== vote;
+      if (selected) post.votes[userId] = vote;
+      else if (previousVote === vote) delete post.votes[userId];
     }
-    if (rating) post.ratings[String(user.id)] = rating;
-    writeAIUGCCommunityState(state);
-    const href = `./community#asset-${encodeURIComponent(taskId)}`;
-    if (post.votes[String(user.id)] === "like") addCommunityNotification({ recipientId: item.creatorId, actor: user, category: "like", title: `${communityActorName(user)} liked your AI asset.`, href });
-    trackDailyQuest(user, "creation_feedback", taskId);
-    if (vote === "like" && post.votes[String(user.id)] === "like" && item.assetType !== "game") trackDailyQuest(user, "ugc_like", taskId);
-    if (rating === 5) trackDailyQuest(user, "ugc_five_stars", taskId);
-    if (rating) addCommunityNotification({ recipientId: item.creatorId, actor: user, category: "rating", title: `${communityActorName(user)} rated your AI asset ${rating} out of 5 stars.`, href });
-    return res.json({ ok: true, vote: String(post.votes[String(user.id)] || ""), rating: Number(post.ratings[String(user.id)] || 0) });
-  } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not save community feedback." }); }
+    if (rating) post.ratings[userId] = rating;
+    const viewerVote = String(post.votes[userId] || "");
+    const viewerRating = Number(post.ratings[userId] || 0);
+    const changed = previousVote !== viewerVote || previousRating !== viewerRating;
+    if (changed) writeAIUGCCommunityState(state);
+    const votes = Object.values(post.votes);
+    const ratings = Object.values(post.ratings).map(Number).filter(value => value >= 1 && value <= 5);
+    const result = {
+      ok: true, vote: viewerVote, rating: viewerRating, viewerVote, viewerRating,
+      likes: votes.filter(value => value === "like").length,
+      dislikes: votes.filter(value => value === "dislike").length,
+      averageRating: ratings.length ? Math.round(ratings.reduce((sum, value) => sum + value, 0) / ratings.length * 10) / 10 : 0,
+      ratingCount: ratings.length,
+    };
+    // Once saved, a notification failure must never make a successful vote look failed.
+    if (changed) {
+      const href = "./community#asset-" + encodeURIComponent(taskId);
+      try {
+        if (vote && viewerVote === "like" && previousVote !== "like") {
+          addCommunityNotification({ recipientId: item.creatorId, actor: user, category: "like", title: communityActorName(user) + " liked your AI asset.", href });
+        }
+        if (rating && previousRating !== viewerRating) addCommunityNotification({ recipientId: item.creatorId, actor: user, category: "rating", title: communityActorName(user) + " rated your AI asset " + rating + " out of 5 stars.", href });
+      } catch (error) { console.warn("AI community feedback notification failed:", error.message); }
+      trackDailyQuest(user, "creation_feedback", taskId);
+      if (vote === "like" && viewerVote === "like" && previousVote !== "like" && item.assetType !== "game") trackDailyQuest(user, "ugc_like", taskId);
+      if (rating === 5 && previousRating !== 5) trackDailyQuest(user, "ugc_five_stars", taskId);
+    }
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json(result);
+  } catch (error) {
+    console.warn("AI community feedback failed:", error.message);
+    return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Could not save this reaction. Please try again." });
+  }
 });
 
 app.delete("/api/ugc/community/:taskId", async (req, res) => {

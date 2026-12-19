@@ -4,20 +4,101 @@
 
   // Use the same reaction states for server-rendered and dynamically inserted buttons.
   var reactionStyle = document.createElement("style");
-  var likeControls = '[data-ugc-feedback="like"],[data-feedback="like"],[data-member-reaction="like"],[data-vote="like"],[data-ugc-vote="like"],[data-community-comment-vote="like"],[data-comment-reaction="heart"],[data-community-like],[data-community-card-like],[data-asset-card-like],[data-chat-action="heart"],[data-community-comment-action="heart"]';
-  var dislikeControls = '[data-ugc-feedback="dislike"],[data-feedback="dislike"],[data-member-reaction="dislike"],[data-vote="dislike"],[data-ugc-vote="dislike"],[data-community-comment-vote="dislike"],[data-comment-reaction="x"]';
+  var likeControls = '[data-ugc-feedback="like"],[data-feedback="like"],[data-member-reaction="like"],[data-vote="like"],[data-ugc-vote="like"],[data-community-comment-vote="like"],[data-comment-reaction="heart"],[data-community-like],[data-community-card-like],[data-asset-card-like],[data-chat-action="heart"],[data-community-comment-action="heart"],.vote-button[data-vote="true"]';
+  var dislikeControls = '[data-ugc-feedback="dislike"],[data-feedback="dislike"],[data-member-reaction="dislike"],[data-vote="dislike"],[data-ugc-vote="dislike"],[data-community-comment-vote="dislike"],[data-comment-reaction="x"],[data-comment-reaction="dislike"],.vote-button[data-vote="false"]';
   var reactionControl = 'button:is(' + likeControls + ',' + dislikeControls + ')';
   reactionStyle.textContent = [
     '@layer rblxReactions {',
     'button:is(' + likeControls + '){--reaction-rgb:255,97,179}',
     'button:is(' + dislikeControls + '){--reaction-rgb:255,65,74}',
-    reactionControl + ':is(.is-active,[aria-pressed="true"]){background:rgba(160,184,215,.14)!important;color:inherit!important;box-shadow:inset 0 0 0 1px currentColor!important;border-color:transparent!important}',
+    reactionControl + ':is(.is-active,.is-selected,[aria-pressed="true"]){background:rgba(var(--reaction-rgb),.22)!important;color:rgb(var(--reaction-rgb))!important;box-shadow:inset 0 0 0 1px rgba(var(--reaction-rgb),.65)!important;border-color:rgba(var(--reaction-rgb),.75)!important}',
+    reactionControl + ':is(.is-active,.is-selected,[aria-pressed="true"]) :is(span,b,svg){color:inherit!important}',
     '@media (hover:hover) {',
     reactionControl + ':enabled:hover{background:rgba(var(--reaction-rgb),.19)!important;color:rgb(var(--reaction-rgb))!important;border-color:transparent!important;box-shadow:inset 0 0 0 1px rgba(var(--reaction-rgb),.56)!important}',
     reactionControl + ':enabled:hover :is(span,b,svg){color:inherit!important}',
+    'button:is([data-community-share],[data-share], [data-share-page],.share-btn,.share-copy-btn):enabled:hover{background:rgba(74,221,128,.19)!important;color:#88f2a6!important;border-color:rgba(74,221,128,.66)!important;box-shadow:0 0 0 1px rgba(74,221,128,.12)!important}',
+    'button:is([data-tip],.ai-post-button.tip,#aiAssetsTipForm button[type="submit"]):enabled:hover{background:rgba(255,196,63,.19)!important;color:#ffe293!important;border-color:rgba(255,196,63,.68)!important;box-shadow:0 0 0 1px rgba(255,196,63,.15)!important}',
     '}}'
   ].join('\n');
   document.head.appendChild(reactionStyle);
+
+  // Normalize legacy reaction glyphs on dynamic cards without replacing their handlers or counts.
+  function initializeActionIcons() {
+    var sharing = 'button[data-share="true"],button[data-community-share="true"],button[data-share-asset],button[data-share-post]';
+    var selectors = 'button:is(' + dislikeControls + '),.member-reaction.is-dislike,' + sharing;
+    function makeIcon(kind) {
+      var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("focusable", "false");
+      svg.classList.add("rblx-action-icon");
+      svg.dataset.rblxActionIcon = kind;
+      var paths = kind === "dislike"
+        ? ["M8 14h-4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h4z", "M8 3h10a2 2 0 0 1 1.9 1.4l2.1 7a2 2 0 0 1-1.9 2.6h-6l1 4a3 3 0 0 1-.8 2.8L13 22l-5-8"]
+        : ["M21 11 14 4v5C7 9 3 13 3 20c3-4 7-6 11-6v5z"];
+      paths.forEach(function (d) {
+        var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        p.setAttribute("d", d);
+        svg.appendChild(p);
+      });
+      return svg;
+    }
+    function normalize(control) {
+      var share = control.matches(sharing);
+      var kind = share ? "share" : "dislike";
+      if (control.querySelector('[data-rblx-action-icon="' + kind + '"]')) return;
+      // Existing label/count children are left intact except for the old symbol.
+      Array.from(control.childNodes).forEach(function (node) {
+        if (node.nodeType === 3) {
+          node.textContent = share
+            ? node.textContent.replace(/(?:[↗➦➜→]|\bshare\b)/gi, "")
+            : node.textContent.replace(/(?:[×✕✖♧☹👎]|\bdislike\b)/gi, "");
+          if (!node.textContent.trim()) node.remove();
+        } else if (node.nodeType === 1 && (node.matches("svg") || (node.matches("span,i") && /^(?:[×✕✖♧☹👎↗➦➜→]|(?:dislike|share))$/i.test(node.textContent.trim())))) {
+          node.remove();
+        }
+      });
+      control.prepend(makeIcon(kind));
+      if (!control.getAttribute("aria-label")) control.setAttribute("aria-label", share ? "Share" : "Dislike");
+      if (!control.title) control.title = share ? "Share" : "Dislike";
+    }
+    function scan(root) {
+      if (root?.nodeType !== 1) return;
+      if (root.matches(selectors)) normalize(root);
+      root.querySelectorAll(selectors).forEach(normalize);
+    }
+    scan(document.body);
+    new MutationObserver(function (records) {
+      records.forEach(function (record) {
+        if (record.target.nodeType === 1 && record.target.matches(selectors)) normalize(record.target);
+        record.addedNodes.forEach(scan);
+      });
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+
+  window.RBLXToolsToast = {
+    show: function (message, type) {
+      if (!message || !document.body) return;
+      var toast = document.getElementById("rblxSiteToast");
+      if (!toast) {
+        toast = document.createElement("div");
+        toast.id = "rblxSiteToast";
+        toast.className = "rblx-site-toast";
+        toast.dataset.rblxShellOverlay = "true";
+        document.body.appendChild(toast);
+      }
+      var error = type !== "success";
+      toast.classList.toggle("is-error", error);
+      toast.setAttribute("role", error ? "alert" : "status");
+      toast.textContent = String(message);
+      toast.classList.add("is-visible");
+      clearTimeout(this.timer);
+      this.timer = setTimeout(function () { toast.classList.remove("is-visible"); }, error ? 5000 : 3200);
+    }
+  };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initializeActionIcons, { once: true });
+  else initializeActionIcons();
 
   // Keep the streak actions distinct even under member theme overrides.
   var streakActions = document.createElement("style");

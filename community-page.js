@@ -94,6 +94,7 @@
   }
 
   function setPublishStatus(message, tone) {
+    if (message && tone === "error" && window.RBLXToolsToast) window.RBLXToolsToast.show(message, "error");
     var node = document.getElementById("communityPublishStatus");
     if (!node) return;
     if (publishStatusTimer) {

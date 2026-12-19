@@ -8,11 +8,11 @@
       var tab = '', headers = { Accept: 'application/json' };
       try {
         tab = localStorage.getItem('rblxtools_community_active_tab');
-        var token = localStorage.getItem('rblxtools_auth_token') || sessionStorage.getItem('rblxtools_auth_token');
-        if (token) headers.Authorization = 'Bearer ' + token;
+        var token = sessionStorage.getItem('rblxtools_active_session_token') || localStorage.getItem('rblxtools_auth_token');
+        if (token) { headers.Authorization = 'Bearer ' + token; headers['X-RBLXTools-Session'] = token; }
       } catch (_) {}
       if (/^#post-/.test(location.hash) || (!/^#asset-/.test(location.hash) && tab && !['assets','game-assets'].includes(tab))) return;
-      window.rblxInitialAssets = fetch('/api/ugc/community', {credentials:'include',headers:headers})
+      window.rblxInitialAssets = fetch('/api/ugc/community', {credentials:'include',cache:'no-store',headers:headers})
         .then(function(response){return response.ok ? response.json() : null;}).catch(function(){return null;});
     }());
   </script>
@@ -600,7 +600,7 @@
   </style>
 </head>
 <body class="rblx-community-page">
-<script src="./global-shell.js?v=quest-catalog-2"></script>
+<script src="./global-shell.js?v=community-reactions-3"></script>
   <main class="community-page">
     <section class="community-shell">
       <h1>Community</h1>
@@ -737,6 +737,6 @@
     </section>
   </main>
 
-  <script src="./ai-assets-community.js?v=fast-catalog-2"></script>
+  <script src="./ai-assets-community.js?v=community-reactions-3"></script>
 </body>
 </html>
