@@ -6328,3 +6328,40 @@ html body .rblx-header-search > input#rblxHeaderSearchInput, html body .rblx-hea
 @media(max-width:600px){.rblx-tool-heading-row{align-items:center}.rblx-tool-actions{max-width:100%;}}
 
 .rblx-tool-actions-studio { position:absolute; top:12px; right:16px; z-index:5; }
+
+/* Home tool controls are siblings of the tool link, so the entire card moves together. */
+.rblx-home-tool-favorite-wrap { transition:transform .25s ease; }
+.rblx-home-tool-favorite-wrap:hover,.rblx-home-tool-favorite-wrap:focus-within { transform:translateY(-5px); }
+.rblx-home-tool-favorite-wrap > .tool-card:hover,.rblx-home-tool-favorite-wrap > .tool-card:focus-visible { transform:none !important; }
+.rblx-home-tool-favorite-wrap .tool-action-btn { width:calc(100% - 118px) !important; min-width:0; }
+.rblx-home-tool-favorite-wrap > .rblx-tool-bookmark { right:76px; width:50px !important; }
+.rblx-home-tool-report { position:absolute; bottom:20px;right:20px;z-index:3;display:grid;place-items:center;width:50px;height:54px;border:1px solid #d96c7d!important;border-radius:9px;background:#351c2b!important;color:#ff9cab!important;font:900 22px Arial,sans-serif!important;cursor:pointer; }
+.rblx-home-tool-report:hover { background:#632b3b!important;color:#fff!important; }
+html[data-rblx-theme] body #rblxShellPage .rblx-home-tool-favorite-wrap .tool-icon { background:linear-gradient(155deg,var(--rblx-theme-accent,#63a8ff),color-mix(in srgb,var(--rblx-theme-accent-2,#77d9ff) 48%,var(--rblx-theme-surface,#172840)))!important; border-color:color-mix(in srgb,var(--rblx-theme-accent-2,#77d9ff) 65%,transparent)!important; color:#fff!important; box-shadow:0 6px 22px color-mix(in srgb,var(--rblx-theme-accent,#63a8ff) 24%,transparent)!important; }
+.tool-report-overlay { position:fixed!important;inset:0!important;z-index:2147483647!important;display:grid;place-items:center;padding:18px;background:rgba(3,7,15,.72);backdrop-filter:blur(10px);overflow:auto; }
+.tool-report-modal { box-sizing:border-box;max-height:calc(100dvh - 36px);overflow:auto;width:min(100%,520px);padding:26px;border-radius:20px; }
+.tool-report-modal label { display:grid;gap:7px;margin:14px 0;font-weight:800;font-size:13px; }
+.tool-report-modal label[hidden] { display:none; }
+.tool-report-modal input,.tool-report-modal select,.tool-report-modal textarea{width:100%;padding:12px;border-radius:10px;color:#fff;font:inherit;}
+.tool-report-modal textarea { min-height:105px;resize:vertical; }
+.tool-report-actions { display:flex;justify-content:flex-end;gap:10px;margin-top:18px; }
+.tool-report-actions button { padding:11px 15px;border-radius:10px;font-weight:900;cursor:pointer; }
+@media(max-width:520px){.rblx-home-tool-favorite-wrap > .rblx-tool-bookmark {right:65px;width:42px!important}.rblx-home-tool-report{width:40px}.rblx-home-tool-favorite-wrap .tool-action-btn{width:calc(100% - 96px)!important}}
+
+.rblx-admin-member-dots{display:inline-grid;place-items:center;flex:0 0 auto;min-width:25px;min-height:25px;margin-left:5px;padding:0 5px;border:1px solid var(--rblx-theme-accent,#4f8ac4)!important;border-radius:7px!important;background:var(--rblx-theme-surface,#15243a)!important;color:#f4f8ff!important;font:900 17px/1 Arial,sans-serif!important;cursor:pointer;vertical-align:middle;}
+.rblx-admin-member-dots:hover{background:color-mix(in srgb,var(--rblx-theme-accent,#4f8ac4) 28%,var(--rblx-theme-surface,#15243a))!important;}
+.rblx-member-admin-dialog{color:#f4f8ff;width:min(480px,calc(100vw - 30px));max-height:calc(100dvh - 30px);overflow:auto;padding:24px;border:1px solid var(--rblx-theme-accent,#5b9cdc);border-radius:17px;background:var(--rblx-theme-surface,#16233a);}
+.rblx-member-admin-dialog::backdrop{background:rgba(3,7,15,.72);backdrop-filter:blur(9px);}
+.rblx-member-admin-dialog label{display:grid;gap:7px;margin:15px 0;font-weight:800;font-size:13px;}
+.rblx-member-admin-dialog :is(input,textarea){background:var(--rblx-theme-surface-2,#101827);color:#fff;border:1px solid var(--rblx-theme-accent,#5b9cdc);border-radius:8px;padding:10px;width:100%;}
+.rblx-member-admin-actions{display:flex;flex-wrap:wrap;gap:7px;}
+.rblx-member-admin-actions button{border:1px solid var(--rblx-theme-accent,#5b9cdc);background:var(--rblx-theme-surface-2,#101827);color:#fff;padding:9px 12px;border-radius:8px;font-weight:750;cursor:pointer;}
+.rblx-member-admin-actions [data-admin-ban]{border-color:#ef6576;color:#ffb7c1;}
+[data-anonymous-profile]{cursor:default!important;text-decoration:none!important;}
+
+.rblx-shell-profile-row[hidden] { display:none!important; }
+
+.rblx-shell-profile-preview-id[hidden], #rbtools-account-overview .acct-pill-card[hidden]{display:none!important;}
+#memberCard .member-copy h1{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;}
+
+.rblx-home-tool-favorite-wrap:hover > .tool-card,.rblx-home-tool-favorite-wrap:focus-within > .tool-card { border-color:color-mix(in srgb,var(--rblx-theme-accent,#b2cfff) 70%,transparent)!important; box-shadow:0 18px 36px rgba(0,0,0,.3)!important; }

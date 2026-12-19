@@ -394,7 +394,7 @@ function buildPublicSiteStatus(settings) {
   };
 }
 
-function installSiteOpsFeature({ app, baseDir, requireAdminUser, requireAuthenticatedUser, isAdminUser, cleanText, io }) {
+function installSiteOpsFeature({ app, baseDir, requireAdminUser, requireAuthenticatedUser, isAdminUser, cleanText, io, deliverWebsiteBugReport }) {
   ensureJsonFile(getCommunityPostsPath(baseDir), []);
   ensureJsonFile(getSiteSettingsPath(baseDir), getDefaultSiteSettings());
 
@@ -537,6 +537,7 @@ function installSiteOpsFeature({ app, baseDir, requireAdminUser, requireAuthenti
         attachment: normalizeCommunityAttachment(req.body?.attachment),
       });
 
+      if (requestedCategory === "bug-report" && deliverWebsiteBugReport) await deliverWebsiteBugReport(req, user, { title, body });
       const posts = readCommunityPosts(baseDir);
       posts.push(nextPost);
       writeCommunityPosts(baseDir, posts);
@@ -586,6 +587,7 @@ function installSiteOpsFeature({ app, baseDir, requireAdminUser, requireAuthenti
         attachment: normalizeCommunityAttachment(req.body?.attachment),
       });
 
+      if (category === "bug-report" && deliverWebsiteBugReport) await deliverWebsiteBugReport(req, adminUser, { title, body });
       const posts = readCommunityPosts(baseDir);
       posts.push(nextPost);
       writeCommunityPosts(baseDir, posts);

@@ -74,6 +74,8 @@ const {
 
 const app = express();
 app.set("trust proxy", 1);
+app.use(enforceWebsiteAccess);
+app.use(applyPublicPrivacyResponse);
 app.get(["/ai-ugc-studio", "/ai-ugc-studio.html", "/ai-ugc", "/ai-ugc.html"], (req, res) => {
   return res.redirect(302, "/ugc-ai" + (req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""));
 });
@@ -1448,7 +1450,9 @@ function writeCommunityNotifications(state) {
 }
 
 function communityActorName(user) {
-  return user ? getVerifiedMemberDisplayName(user, readCommunityProfiles()[user.id]?.displayName) : "A member";
+  if (!user) return "A member";
+  const profiles = readCommunityProfiles();
+  return getMemberPrivacy(user.id, profiles).anonymous ? "Anonymous" : getVerifiedMemberDisplayName(user, profiles[user.id]?.displayName);
 }
 
 function addCommunityNotification({ recipientId, actor, category, title, href }) {
@@ -1460,7 +1464,7 @@ function addCommunityNotification({ recipientId, actor, category, title, href })
   items.unshift({ id: randomUUID(), category: cleanText(category || "community", 40), title: cleanText(title || "New community activity", 240), href: cleanText(href || "./community", 500), createdAt: new Date().toISOString(), read: false });
   state.users[userId] = { items: items.slice(0, 100), updatedAt: new Date().toISOString() };
   writeCommunityNotifications(state);
-  io?.emit("community-notifications-updated", { userId });
+  io?.sockets?.sockets?.forEach(socket => { if (String(socket.data?.currentUserId || "") === userId) socket.emit("community-notifications-updated", { userId }); });
 }
 
 function addSiteNotification({ recipientId, category = "reward", title, href = "./account-overview" }) {
@@ -1472,7 +1476,7 @@ function addSiteNotification({ recipientId, category = "reward", title, href = "
   items.unshift({ id: randomUUID(), category: cleanText(category, 40), title: cleanText(title || "New RBLXTools reward", 240), href: cleanText(href, 500), createdAt: new Date().toISOString(), read: false });
   state.users[userId] = { items: items.slice(0, 100), updatedAt: new Date().toISOString() };
   writeCommunityNotifications(state);
-  io?.emit("community-notifications-updated", { userId });
+  io?.sockets?.sockets?.forEach(socket => { if (String(socket.data?.currentUserId || "") === userId) socket.emit("community-notifications-updated", { userId }); });
 }
 
 const GLOBAL_BOUNTY_INTERVAL_MS = 30 * 60 * 1000;
@@ -1507,7 +1511,7 @@ function serializeGlobalBounty(state) {
   const available = (bounty) => bounty && !bounty.claimedAt && bounty.status !== "claimed" && Date.parse(bounty.expiresAt) > Date.now();
   const active = available(state.active) ? state.active : null;
   const adminBounties = (state.adminBounties || []).filter(available);
-  return { active, adminBounties, bounties: [...(active ? [active] : []), ...adminBounties], nextAt: state.nextAt || null, serverNow: new Date().toISOString() };
+  return publicIdentityProjection({ active, adminBounties, bounties: [...(active ? [active] : []), ...adminBounties], nextAt: state.nextAt || null, serverNow: new Date().toISOString() }, null, readCommunityProfiles());
 }
 function randomGlobalBountyReward(state) {
   const previous = `${state.lastAutomaticReward?.kind || ""}:${state.lastAutomaticReward?.amount || ""}`;
@@ -1678,31 +1682,165 @@ function getVerifiedMemberDisplayName(user, savedName = "") {
   return "Member";
 }
 
+const websiteBanChecks = new Map();
+
+async function websiteBanForUser(user) {
+  if (!user?.id || isAdminUser(user)) return null;
+  const key = String(user.id);
+  const existing = websiteBanChecks.get(key);
+  if (existing && existing.expires > Date.now()) return existing.promise;
+  if (websiteBanChecks.size > 5000) websiteBanChecks.clear();
+  const query = buildTablePath(MODERATION_ACTIONS_TABLE, "?user_id=eq." + encodeURIComponent(key) + "&select=*");
+  const promise = supabaseRequest(query, { timeoutMs: 5000 }).then(actions => (Array.isArray(actions) ? actions : []).find(action =>
+    isModerationActionActive(action) && ["site_blacklist_account", "site_blacklist_device"].includes(getModerationActionType(action))
+  ) || null).catch(error => { websiteBanChecks.delete(key); throw error; });
+  websiteBanChecks.set(key, { expires: Date.now() + 10000, promise });
+  return promise;
+}
+
+function sendWebsiteBanPage(res, reason) {
+  const safeReason = String(reason || "Website access has been revoked by moderation.").replace(/[&<>"']/g, char => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[char]));
+  return res.status(403).type("html").send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Account banned | RBLXTools</title><style>*{box-sizing:border-box}body{margin:0;background:#0a101d;color:#ecf3ff;font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}main{width:min(600px,100%);border:1px solid #a94755;border-radius:24px;padding:36px;background:linear-gradient(150deg,#1b263a,#101724);box-shadow:0 24px 80px #0006}small{color:#ff8998;letter-spacing:.12em;font-weight:800}h1{font-size:clamp(32px,6vw,48px);margin:12px 0}p{line-height:1.6;color:#c5d0e1}strong{display:block;background:#101827;padding:18px;border-radius:12px;border:1px solid #54343e;white-space:pre-wrap;overflow-wrap:anywhere}</style><main><small>RBLXTOOLS · MODERATION</small><h1>Account banned</h1><p>Your access to RBLXTools has been revoked.</p><p>Reason provided by moderation</p><strong>' + safeReason + '</strong></main></html>');
+}
+
+async function enforceWebsiteAccess(req, res, next) {
+  const pathname = String(req.path || "");
+  if (pathname === "/auth/logout" || pathname === "/auth/login" || pathname === "/auth/signup" || pathname === "/auth/google" || req.method === "OPTIONS") return next();
+  const html = (req.method === "GET" || req.method === "HEAD") && (pathname === "/banned" || req.headers["sec-fetch-dest"] === "document" || String(req.headers.accept || "").includes("text/html"));
+  if (!html && req.method === "GET" && /\.(?:css|js|png|jpg|jpeg|webp|svg|ico|woff2?|mp4|glb)$/i.test(pathname)) return next();
+  let claims;
+  try { const token = getBearerToken(req); if (token) claims = verifyAuthToken(token); } catch (_error) {}
+  if (!claims) return pathname === "/banned" ? res.redirect("/") : next();
+  try {
+    const identity = { id: claims.sub, email: claims.email };
+    const ban = await websiteBanForUser(identity);
+    if (!ban) return pathname === "/banned" ? res.redirect("/") : next();
+    const actualUser = await getAuthUserById(claims.sub);
+    if (isAdminUser(actualUser)) return pathname === "/banned" ? res.redirect("/") : next();
+    const reason = getModerationReasonText(ban);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-LiteSpeed-Cache-Control", "no-cache");
+    return html ? sendWebsiteBanPage(res, reason) : res.status(403).json({ error: reason || "Website access revoked.", websiteBlacklisted: true, banPage: "/banned" });
+  } catch (error) { console.warn("Website access verification failed:", error.message); res.setHeader("Cache-Control", "private, no-store"); return res.status(503).send("Account access verification is temporarily unavailable. Please try again."); }
+}
+
+function getMemberPrivacy(userId, profiles = readCommunityProfiles()) {
+  const record = profiles[String(userId || "")] || {};
+  return { anonymous: record.anonymous === true, chatCosmeticsDisabled: record.chatCosmeticsDisabled === true };
+}
+
+function anonymousMemberAlias(userId) {
+  return "anonymous-" + createHmac("sha256", AUTH_JWT_SECRET).update("public-member:" + String(userId)).digest("hex").slice(0, 24);
+}
+
+function publicIdentityProjection(value, viewer, profiles) {
+  if (Array.isArray(value)) return value.map(item => publicIdentityProjection(item, viewer, profiles));
+  if (!value || typeof value !== "object" || value instanceof Date || Buffer.isBuffer(value)) return value;
+  const result = Object.create(null);
+  for (const [key, child] of Object.entries(value)) {
+    const keyIsAnonymous = getMemberPrivacy(key, profiles).anonymous;
+    const safeKey = keyIsAnonymous && String(viewer?.id || "") !== key && !viewer?.admin ? anonymousMemberAlias(key) : key;
+    result[safeKey] = publicIdentityProjection(child, viewer, profiles);
+  }
+  const idKeys = ["authorId", "authorUserId", "creatorId", "actorUserId", "submitterUserId", "userId", "id"];
+  for (const key of idKeys) {
+    const id = String(value[key] || "");
+    if (!id || !profiles[id]) continue;
+    const privacy = getMemberPrivacy(id, profiles);
+    if (key === "userId" || key === "id") result.chatCosmeticsDisabled = privacy.chatCosmeticsDisabled;
+    if (!privacy.anonymous) continue;
+    const preserveId = viewer?.admin || String(viewer?.id || "") === id;
+    if (!preserveId) result[key] = anonymousMemberAlias(id);
+    result.anonymous = true;
+    if (key === "creatorId") {
+      result.creatorName = "Anonymous";
+      result.creatorAvatarUrl = "";
+    } else if (key === "actorUserId") {
+      result.actorName = "Anonymous";
+      result.actorAvatarUrl = "";
+    } else if (key === "authorId" || key === "authorUserId") {
+      result.authorName = "Anonymous";
+      result.authorAvatarUrl = "";
+      if ("authorPlan" in result) result.authorPlan = "free";
+      if ("avatarUrl" in result) result.avatarUrl = "";
+    } else {
+      for (const field of ["name", "displayName", "username", "authorName", "senderName", "actorName", "creatorName"]) {
+        if (field in result) result[field] = "Anonymous";
+      }
+      for (const field of ["avatarUrl", "authorAvatarUrl", "creatorAvatarUrl", "avatar", "bio", "badge", "email", "authorEmail"]) {
+        if (field in result) result[field] = "";
+      }
+      if ("plan" in result) result.plan = "free";
+      if ("isPlus" in result) result.isPlus = false;
+      if ("favoriteTools" in result) result.favoriteTools = [];
+      result.chatCosmeticsDisabled = true;
+    }
+  }
+  for (const key of ["heartUserIds", "followerIds", "followingIds"]) {
+    if (Array.isArray(value[key])) result[key] = value[key].map(id => getMemberPrivacy(id, profiles).anonymous && !viewer?.admin && String(viewer?.id || "") !== String(id) ? anonymousMemberAlias(id) : id);
+  }
+  return result;
+}
+
+function applyPublicPrivacyResponse(req, res, next) {
+  const pathname = String(req.path || "");
+  if (!new RegExp("^(?:/chat(?:/|$)|/api/(?:community-posts(?:/|$)|community-members(?:/|$)|members(?:/|$)|leaderboards$|ugc/community(?:/|$)|codes(?:/|$)|chat(?:/|$)|tool-activity(?:-feed|/|$)))").test(pathname)) return next();
+  let viewer = null;
+  try {
+    const token = getBearerToken(req);
+    if (token) { const claims = verifyAuthToken(token); viewer = { id: claims.sub, admin: isAdminUser({ id: claims.sub, email: claims.email }) }; }
+  } catch (_error) {}
+  const sendJson = res.json.bind(res);
+  res.json = (payload) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    return sendJson(publicIdentityProjection(payload, viewer, readCommunityProfiles()));
+  };
+  return next();
+}
+
+function projectChatHistory(messages) {
+  const profiles = readCommunityProfiles();
+  const byId = new Map(messages.map(message => [String(message.id), message]));
+  return messages.map(message => {
+    const projected = publicIdentityProjection(message, null, profiles);
+    const reply = message.replyTo && byId.get(String(message.replyTo.id));
+    if (reply && getMemberPrivacy(reply.userId, profiles).anonymous && projected.replyTo) {
+      projected.replyTo.displayName = "Anonymous";
+      projected.replyTo.username = "Anonymous";
+    }
+    return projected;
+  });
+}
+
 function getCommunityProfileRecord(user) {
   const record = readCommunityProfiles()[String(user?.id || "")] || {};
   return {
     avatarUrl: getCommunityAvatarUrl(user),
     bio: cleanText(record.bio || "", 150),
     displayName: getVerifiedMemberDisplayName(user, record.displayName),
+    ...getMemberPrivacy(user?.id, { [String(user?.id || "")]: record }),
   };
 }
 
 async function loadPublicAuthorProfiles(ids) {
-  const valid = [...new Set(ids.map(String))].filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id));
-  if (!valid.length) return {};
+  const requested = [...new Set(ids.map(String))];
+  const aliases = Object.fromEntries(requested.filter(id => /^anonymous-[a-f0-9]{24}$/.test(id)).map(id => [id, { name: "Anonymous", avatarUrl: "", plan: "free", anonymous: true, chatCosmeticsDisabled: true, anonymousAlias: id }]));
+  const valid = requested.filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id));
+  if (!valid.length) return aliases;
   const rows = await supabaseRequest(buildAuthTablePath("?id=in.(" + valid.join(",") + ")&select=*"), { timeoutMs: 5000 });
   const saved = readCommunityProfiles();
-  return Object.fromEntries(rows.map((user) => {
+  return { ...aliases, ...Object.fromEntries(rows.map((user) => {
     const membership = getEffectiveMembership(user);
     const plan = membership?.premiumActive && ["plus", "pro"].includes(membership.plan) ? membership.plan : "free";
-    return [String(user.id), { name: getVerifiedMemberDisplayName(user, saved[user.id]?.displayName), avatarUrl: getCommunityAvatarUrl(user, saved), plan }];
-  }));
+    const privacy = getMemberPrivacy(user.id, saved);
+    return [String(user.id), { name: privacy.anonymous ? "Anonymous" : getVerifiedMemberDisplayName(user, saved[user.id]?.displayName), avatarUrl: privacy.anonymous ? "" : getCommunityAvatarUrl(user, saved), plan: privacy.anonymous ? "free" : plan, ...privacy, ...(privacy.anonymous ? { anonymousAlias: anonymousMemberAlias(user.id) } : {}) }];
+  })) };
 }
 
 function applyPublicCommentProfiles(comments, profiles) {
   return comments.map((comment) => {
     const author = profiles[String(comment.userId)];
-    return author ? { ...comment, authorName: author.name, avatarUrl: author.avatarUrl, plan: author.plan } : comment;
+    return author ? { ...comment, authorName: author.name, avatarUrl: author.avatarUrl, plan: author.plan, anonymous: author.anonymous, chatCosmeticsDisabled: author.chatCosmeticsDisabled } : comment;
   });
 }
 
@@ -3231,7 +3369,7 @@ async function getReferralDashboard(userId) {
   });
   const linkUsers = (await Promise.all(Array.from(participants.values()).filter((entry) => entry.userId).map(async (entry) => {
     const member = await getAuthUserById(entry.userId).catch(() => null);
-    return { name: member ? getActionTargetLabel(member) : "RBLXTools member", username: member ? cleanText(member.username || member.display_name || member.email?.split("@")[0] || "member", 32).replace(/^@+/, "") : "member", status: entry.status, createdAt: entry.createdAt, updatedAt: entry.updatedAt };
+    return { name: member ? communityActorName(member) : "RBLXTools member", username: member ? (getMemberPrivacy(member.id).anonymous ? "Anonymous" : cleanText(member.username || member.display_name || member.email?.split("@")[0] || "member", 32).replace(/^@+/, "")) : "member", status: entry.status, createdAt: entry.createdAt, updatedAt: entry.updatedAt };
   }))).sort((a, b) => Date.parse(b.updatedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.createdAt || 0));
   const referrals = linkUsers.filter((entry) => entry.status === "confirmed").length;
   return {
@@ -3909,6 +4047,7 @@ function buildPublicUser(row) {
   const rewards = rewardsEngine.getMemberSummary(row.id);
   return {
     id: row.id,
+    publicAlias: anonymousMemberAlias(row.id),
     email: row.email,
     displayName,
     username: displayName,
@@ -4282,12 +4421,12 @@ function buildSupportDiscordPayload(report) {
   };
 }
 
-async function sendSupportReportToBot(report) {
-  if (!SUPPORT_BOT_ENDPOINT) {
+async function sendSupportReportToBot(report, endpoint = SUPPORT_BOT_ENDPOINT) {
+  if (!endpoint) {
     return null;
   }
 
-  const response = await fetch(SUPPORT_BOT_ENDPOINT, {
+  const response = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -4303,6 +4442,7 @@ async function sendSupportReportToBot(report) {
         email: report.reporterEmail,
         discordUsername: report.reporterDiscordUsername,
         displayName: report.reporterDisplayName,
+        username: report.reporterUsername || "",
       },
       reportedUserId: report.reportedUserId || null,
       pageUrl: report.pageUrl || "",
@@ -4370,6 +4510,30 @@ async function sendSupportReportToWebhook(report) {
   }
 
   return { destination: "discord-webhook" };
+}
+
+async function deliverWebsiteBugReport(req, user, { title, body, tool, attachment = null }) {
+  const reason = cleanText(req.body?.reason || "Website bug", 100);
+  const item = cleanText(req.body?.itemUrl, 500);
+  const report = {
+    category: "website_bug",
+    categoryLabel: tool ? "Tool bug · " + tool : "Website bug report",
+    details: [title, "Reason: " + reason, item ? "Roblox asset: " + item : "", body].filter(Boolean).join("\n\n"),
+    reporterUserId: user ? String(user.id) : "guest-" + randomUUID(),
+    reporterEmail: user?.email || (validateAuthEmail(normalizeEmail(req.body?.contactEmail)) ? normalizeEmail(req.body.contactEmail) : ""),
+    reporterDiscordUsername: "",
+    reporterDisplayName: user ? getVerifiedMemberDisplayName(user, readCommunityProfiles()[user.id]?.displayName) : "Guest Reporter",
+    reporterUsername: user ? cleanText(user.username || getVerifiedMemberDisplayName(user), 80) : "",
+    reportedUserId: "",
+    pageUrl: cleanText(req.body?.pageUrl || req.get("referer") || "", 300),
+    submittedAt: new Date().toISOString(),
+    userAgent: cleanText(req.headers["user-agent"], 240),
+    attachment,
+  };
+  const endpoint = SUPPORT_BOT_ENDPOINT || "http://127.0.0.1:" + (Number(process.env.SUPPORT_BOT_PORT) || 3051) + "/support-report";
+  try { await sendSupportReportToBot(report, endpoint); }
+  catch (error) { console.error("Website bug support ticket failed:", error.message); const failure = new Error("Support is temporarily unavailable. Please try submitting your report again."); failure.statusCode = 503; throw failure; }
+  return report;
 }
 
 async function deliverSupportReport(report) {
@@ -4614,6 +4778,7 @@ async function buildResolvedPublicUser(row) {
   const rewards = rewardsEngine.getMemberSummary(row.id);
   return {
     id: row.id,
+    publicAlias: anonymousMemberAlias(row.id),
     email: row.email,
     displayName,
     username: displayName,
@@ -6035,20 +6200,14 @@ async function buildChatMemberProfile(payload, authenticatedUserOverride = null)
   const fallbackName = String(authenticatedUser.email || "")
     .split("@")[0]
     .trim();
-  const sanitizedDisplayName = cleanText(sanitizedProfile.displayName, displayNameLength);
-  const sanitizedUsername = cleanText(sanitizedProfile.username, usernameLength);
 
   return {
     ...sanitizedProfile,
     userId: authenticatedUser.id,
-    displayName: sanitizedDisplayName && !/^guest$/i.test(sanitizedDisplayName)
-      ? sanitizedDisplayName
-      : (fallbackName || "Member"),
-    username: sanitizedUsername && !/^guest$/i.test(sanitizedUsername)
-      ? sanitizedUsername
-      : (fallbackName || "Member"),
-    avatarUrl: sharedProfile.avatarUrl || sanitizedProfile.avatarUrl,
-    bio: cleanText(sharedProfile.bio || sanitizedProfile.bio, chatBioLength),
+    displayName: sharedProfile.displayName || fallbackName || "Member",
+    username: cleanText(authenticatedUser.username || sharedProfile.displayName || fallbackName, usernameLength),
+    avatarUrl: sharedProfile.avatarUrl,
+    bio: cleanText(sharedProfile.bio, chatBioLength),
     isPlus: membership.premiumActive,
     isGuest: false,
     plan: membership.plan,
@@ -8456,8 +8615,8 @@ app.get("/referrals/lookup", async (req, res) => {
       valid: true,
       code,
       commissionRate: REFERRAL_COMMISSION_RATE * 100,
-      referrerName: referrer ? getActionTargetLabel(referrer) : "a RBLXTools creator",
-      referrerUsername: referrer ? cleanText(referrer.username || referrer.display_name || referrer.email?.split("@")[0] || "creator", 32).replace(/^@+/, "") : "creator",
+      referrerName: referrer ? communityActorName(referrer) : "a RBLXTools creator",
+      referrerUsername: referrer ? (getMemberPrivacy(referrer.id).anonymous ? "Anonymous" : cleanText(referrer.username || referrer.display_name || referrer.email?.split("@")[0] || "creator", 32).replace(/^@+/, "")) : "creator",
     });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not load affiliate details." });
@@ -8699,6 +8858,8 @@ app.post("/auth/signup", async (req, res) => {
         const freshUser = (await getAuthUserById(existingUser.id)) || existingUser;
         const token = createAuthToken(freshUser);
         setAuthCookie(req, res, token);
+        const ban = await websiteBanForUser(freshUser);
+        if (ban) return res.status(403).json({ error: getModerationReasonText(ban), websiteBlacklisted: true, banPage: "/banned" });
         return res.json({
           ok: true,
           token,
@@ -8749,6 +8910,8 @@ app.post("/auth/login", async (req, res) => {
     const freshUser = (await getAuthUserById(user.id)) || user;
     const token = createAuthToken(freshUser);
     setAuthCookie(req, res, token);
+    const ban = await websiteBanForUser(freshUser);
+    if (ban) return res.status(403).json({ error: getModerationReasonText(ban), websiteBlacklisted: true, banPage: "/banned" });
     trackDailyQuest(freshUser, "quest_login", "session");
 
     return res.json({
@@ -8790,6 +8953,8 @@ app.post("/auth/google", async (req, res) => {
     const freshUser = (await getAuthUserById(user.id)) || user;
     const token = createAuthToken(freshUser);
     setAuthCookie(req, res, token);
+    const ban = await websiteBanForUser(freshUser);
+    if (ban) return res.status(403).json({ error: getModerationReasonText(ban), websiteBlacklisted: true, banPage: "/banned" });
 
     return res.json({
       ok: true,
@@ -8884,7 +9049,7 @@ app.get("/chat/sync", (req, res) => {
   const onlineCount = getUsers(room).length;
   return res.json({
     ok: true,
-    history,
+    history: projectChatHistory(history),
     onlineCount,
     serverNow: new Date().toISOString(),
   });
@@ -8912,7 +9077,7 @@ app.post("/chat/message", async (req, res) => {
     const message = createChatRoomMessage(profile, { text, replyTo: req.body?.replyTo });
     if (room === defaultChatRoom) trackDailyQuest(user, "global_chat", message.id, { plus: /\bplus\b/i.test(text) });
     pushRoomMessage(room, message);
-    return res.json({ ok: true, message });
+    return res.json({ ok: true, message: projectChatHistory(recentMessages.get(room) || []).at(-1) });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not send the chat message." });
   }
@@ -8937,8 +9102,8 @@ app.post("/chat/react", async (req, res) => {
     const hearts = Array.isArray(message.heartUserIds) ? message.heartUserIds.map(String) : [];
     message.heartUserIds = hearts.includes(userId) ? hearts.filter((value) => value !== userId) : hearts.concat(userId).slice(-500);
     persistRoomHistory(room);
-    io.to(room).emit("chat-history", recentMessages.get(room) || []);
-    return res.json({ ok: true, history: recentMessages.get(room) || [] });
+    io.to(room).emit("chat-history", projectChatHistory(recentMessages.get(room) || []));
+    return res.json({ ok: true, history: projectChatHistory(recentMessages.get(room) || []) });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not update the reaction." });
   }
@@ -9016,16 +9181,13 @@ app.post("/support/report", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req);
     const category = normalizeSupportCategory(req.body?.category);
-    const reporterUserId = cleanText(req.body?.reporterUserId, 80);
+    const reporterUserId = String(user.id);
     const reportedUserId = cleanText(req.body?.reportedUserId, 80);
     const reporterDiscordUsername = cleanText(req.body?.reporterDiscordUsername, 120);
     const reporterEmailInput = cleanText(req.body?.reporterEmail, 160);
     const details = cleanText(req.body?.details, 1800);
     const pageUrl = cleanText(req.body?.pageUrl, 300);
-    const reporterDisplayName = cleanText(
-      req.body?.reporterDisplayName || user.display_name || user.username || user.email || "",
-      displayNameLength
-    );
+    const reporterDisplayName = getVerifiedMemberDisplayName(user, readCommunityProfiles()[user.id]?.displayName);
 
     if (!category) {
       return res.status(400).json({ error: "Choose a support report reason." });
@@ -9052,7 +9214,8 @@ app.post("/support/report", async (req, res) => {
       categoryLabel: getSupportCategoryLabel(category),
       details,
       reporterUserId: String(user.id),
-      reporterEmail: reporterEmailInput || user.email || "",
+      reporterEmail: user.email || reporterEmailInput || "",
+      reporterUsername: user.username || reporterDisplayName,
       reporterDiscordUsername: reporterDiscordUsername || "",
       reporterDisplayName: reporterDisplayName || user.email || "Member",
       reportedUserId: reportedUserId || "",
@@ -9553,6 +9716,32 @@ app.get("/api/community-session", async (req, res) => {
   });
 });
 
+app.get("/api/account/privacy", async (req, res) => {
+  try {
+    const user = await requireAuthenticatedUser(req);
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({ ok: true, privacy: getMemberPrivacy(user.id) });
+  } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message }); }
+});
+
+app.post("/api/account/privacy", async (req, res) => {
+  try {
+    const user = await requireAuthenticatedUser(req);
+    const profiles = readCommunityProfiles();
+    const record = profiles[String(user.id)] || {};
+    for (const key of ["anonymous", "chatCosmeticsDisabled"]) {
+      if (typeof req.body?.[key] === "boolean") record[key] = req.body[key];
+    }
+    profiles[String(user.id)] = record;
+    writeCommunityProfiles(profiles);
+    leaderboardCache = null;
+    leaderboardCacheExpiresAt = 0;
+    io.emit("public-privacy-updated");
+    for (const [room, messages] of recentMessages.entries()) io.to(room).emit("chat-history", projectChatHistory(messages));
+    return res.json({ ok: true, privacy: getMemberPrivacy(user.id, profiles) });
+  } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message }); }
+});
+
 app.get("/api/community-profile", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req);
@@ -9576,7 +9765,7 @@ app.post("/api/community-profile", async (req, res) => {
       if (Object.prototype.hasOwnProperty.call(body, "displayName") && String(body.displayName || "").trim()) record.displayName = cleanText(body.displayName, 80);
     }
     record.updatedAt = new Date().toISOString(); next[String(user.id)] = record; writeCommunityProfiles(next);
-    io.emit("public-author-updated", String(user.id));
+    io.emit("public-author-updated", getMemberPrivacy(user.id).anonymous ? anonymousMemberAlias(user.id) : String(user.id));
     return res.json({ ok: true, profile: { ...getCommunityProfileRecord(user), createdAt: user.created_at || null }, avatarUrl: avatarUrl || getCommunityAvatarUrl(user) });
   } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message || "Could not save this profile picture." }); }
 });
@@ -9619,6 +9808,7 @@ app.post("/api/community-posts", async (req, res) => {
     const category = normalizeCommunityPostCategory(req.body?.category);
     if (!isAdminUser(user) && !COMMUNITY_MEMBER_POST_CATEGORIES.has(category)) return res.status(403).json({ error: "Members can post only in Bug Reports, Feedback, and Q&A." });
     if (!title || !body) return res.status(400).json({ error: "A title and post text are required." });
+    if (category === "bug-report") await deliverWebsiteBugReport(req, user, { title, body });
     const rating = category === "feedback" ? Math.max(1, Math.min(5, Number(req.body?.rating || 5) || 5)) : 0;
     const post = {
       id: randomUUID(), title, body, category, status: category === "bug-report" ? "open" : "open", rating,
@@ -9643,16 +9833,21 @@ app.post("/api/community-posts/bug-reports", async (req, res) => {
       return res.status(400).json({ error: "A title and report details are required." });
     }
 
+    const attachment = parseSupportAttachment(req.body?.attachment);
+    if (attachment && attachment.type === "application/octet-stream" && /\.txt$/i.test(attachment.name)) attachment.type = "text/plain";
+    if (attachment && !/^(?:image\/(?:png|jpeg|gif|webp)|text\/plain)$/i.test(attachment.type)) return res.status(400).json({ error: "Choose a PNG, JPG, GIF, WEBP, or text attachment." });
+    const delivery = await deliverWebsiteBugReport(req, user, { title, body, tool, attachment });
+    const publicBody = [body, req.body?.reason ? "Reason: " + cleanText(req.body.reason, 100) : "", req.body?.itemUrl ? "Roblox asset: " + cleanText(req.body.itemUrl, 500) : ""].filter(Boolean).join("\n\n");
     const post = {
       id: randomUUID(),
       title,
-      body,
+      body: publicBody,
       category: "bug-report",
       status: "open",
       rating: 0,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      authorId: user ? String(user.id) : `guest-${randomUUID()}`,
+      authorId: delivery.reporterUserId,
       authorName: user ? cleanText(user.display_name || user.username || user.email?.split("@")[0] || "Member", 80) : "Guest Reporter",
       authorAvatarUrl: user ? getCommunityAvatarUrl(user) : "",
       pinned: false,
@@ -9740,7 +9935,9 @@ app.post("/api/community-posts/:postId/comments/:commentId", async (req, res) =>
 
 app.get("/api/community-members/:userId", async (req, res) => {
   try {
-    const user = await getAuthUserById(String(req.params.userId || "")); if (!user) return res.status(404).json({ error: "This member is unavailable." });
+    const user = await getAuthUserById(String(req.params.userId || ""));
+    const profileViewer = await getOptionalCommunityUser(req);
+    if (user && getMemberPrivacy(user.id).anonymous && String(profileViewer?.id || "") !== String(user.id) && !isAdminUser(profileViewer)) return res.status(404).json({ error: "This member profile is private." }); if (!user) return res.status(404).json({ error: "This member is unavailable." });
     const membership = getEffectiveMembership(user);
     return res.json({ ok: true, member: { id: user.id, name: getActionTargetLabel(user), username: cleanText(user.username || user.displayName || user.display_name || user.email?.split("@")[0] || "member", 80).replace(/^@+/, ""), avatarUrl: getCommunityAvatarUrl(user), bio: getCommunityProfileRecord(user).bio, plan: String(membership?.plan || "free").toLowerCase(), joinedAt: user.created_at || null } });
   } catch (error) { return res.status(500).json({ error: error.message || "Could not load this member." }); }
@@ -9927,7 +10124,7 @@ app.get("/api/members/:userId", async (req, res) => {
     const memberId = String(req.params.userId || "").trim();
     const viewer = await getOptionalCommunityUser(req);
     const user = await getAuthUserById(memberId);
-    if (!user) return res.status(404).json({ error: "This member is unavailable." });
+    if (!user || (getMemberPrivacy(user.id).anonymous && String(viewer?.id || "") !== String(user.id) && !isAdminUser(viewer))) return res.status(404).json({ error: "This member profile is private." });
     const membership = getEffectiveMembership(user);
     if (String(viewer?.id || "") === memberId) trackDailyQuest(user, "profile_view", "self");
     else if (viewer && req.query.profileView === "1") trackDailyQuest(viewer, "member_profile_view", memberId);
@@ -9938,7 +10135,7 @@ app.get("/api/members/:userId", async (req, res) => {
     catch (error) { console.warn("Could not load member rewards for profile:", error.message); }
     const member = {
       id: user.id,
-      name: cleanText(user.display_name || user.username || user.email?.split("@")[0] || "Member", 80),
+      name: getVerifiedMemberDisplayName(user, readCommunityProfiles()[user.id]?.displayName),
       username: cleanText(user.username || user.display_name || "member", 80).replace(/^@+/, ""),
       avatarUrl: getCommunityAvatarUrl(user),
       bio: getCommunityProfileRecord(user).bio,
@@ -9988,7 +10185,7 @@ app.post("/api/members/:userId/reaction", async (req, res) => {
   try {
     const memberId = String(req.params.userId || "").trim();
     const user = await requireAuthenticatedUser(req);
-    if (!await getAuthUserById(memberId)) return res.status(404).json({ error: "This member is unavailable." });
+    if (!await getAuthUserById(memberId) || (getMemberPrivacy(memberId).anonymous && !isAdminUser(user))) return res.status(404).json({ error: "This member profile is private." });
     if (String(user.id) === memberId) return res.status(400).json({ error: "You cannot react to your own profile." });
     const reaction = String(req.body?.reaction || "").toLowerCase();
     if (!["like", "dislike"].includes(reaction)) return res.status(400).json({ error: "Choose a profile reaction." });
@@ -10008,8 +10205,8 @@ app.post("/api/members/:userId/comments", async (req, res) => {
   try {
     const memberId = String(req.params.userId || "").trim();
     const profileOwner = await getAuthUserById(memberId);
-    if (!profileOwner) return res.status(404).json({ error: "This member is unavailable." });
     const user = await requireAuthenticatedUser(req);
+    if (!profileOwner || (getMemberPrivacy(memberId).anonymous && String(user.id) !== memberId && !isAdminUser(user))) return res.status(404).json({ error: "This member profile is private." });
     const body = cleanText(req.body?.body || "", 600);
     if (!body) return res.status(400).json({ error: "Write a comment before posting." });
     const comments = readMemberProfileComments();
@@ -10319,6 +10516,7 @@ app.post("/api/ugc/community/creators/:creatorId/follow", async (req, res) => {
   try {
     const user = await requireAuthenticatedUser(req); const creatorId = String(req.params.creatorId || "").trim();
     if (!creatorId || creatorId === String(user.id)) return res.status(400).json({ error: "You cannot follow your own creator profile." });
+    if (!await getAuthUserById(creatorId) || (getMemberPrivacy(creatorId).anonymous && !isAdminUser(user))) return res.status(404).json({ error: "This creator profile is private." });
     const state = readAIUGCCommunityState(); const followers = state.follows[creatorId] && typeof state.follows[creatorId] === "object" ? state.follows[creatorId] : {};
     if (followers[String(user.id)]) delete followers[String(user.id)]; else followers[String(user.id)] = new Date().toISOString(); state.follows[creatorId] = followers; writeAIUGCCommunityState(state);
     const following = Boolean(followers[String(user.id)]);
@@ -10909,7 +11107,7 @@ app.post("/auth/delete-account", async (req, res) => {
   }
 });
 
-installSiteOpsFeature({ app, baseDir: __dirname, requireAdminUser, requireAuthenticatedUser, isAdminUser, cleanText, io });
+installSiteOpsFeature({ app, baseDir: __dirname, requireAdminUser, requireAuthenticatedUser, isAdminUser, cleanText, io, deliverWebsiteBugReport });
 
 app.get("/admin/member-lookup", async (req, res) => {
   try {
@@ -11110,7 +11308,7 @@ app.post("/admin/grant-plus", async (req, res) => {
 
     await refreshMembershipStateForConnectedUser(updatedUser || targetUser);
     emitToUserInRoom(defaultChatRoom, targetUser.id, "member-reward-ready", reward);
-    emitModerationLog(defaultChatRoom, getActionTargetLabel(targetUser) + " received " + grantResult.days + " days of " + (grantSource === "complimentary" ? "complimentary" : "Robux purchase") + " Plus.");
+    emitModerationLog(defaultChatRoom, communityActorName(targetUser) + " received " + grantResult.days + " days of " + (grantSource === "complimentary" ? "complimentary" : "Robux purchase") + " Plus.");
     return res.json({
       ok: true,
       message: (grantSource === "complimentary" ? "Complimentary" : "Robux purchase") + " Plus granted for " + grantResult.days + " days.",
@@ -11162,7 +11360,7 @@ app.post("/admin/remove-plus", async (req, res) => {
     );
 
     await refreshMembershipStateForConnectedUser(updatedUser || targetUser);
-    emitModerationLog(defaultChatRoom, "Plus access was removed from " + getActionTargetLabel(targetUser) + ".");
+    emitModerationLog(defaultChatRoom, "Plus access was removed from " + communityActorName(targetUser) + ".");
     return res.json({
       ok: true,
       message: "Plus access removed successfully.",
@@ -11203,7 +11401,7 @@ app.post("/admin/remove-complimentary-membership-days", async (req, res) => {
       adminEmail: adminUser.email,
     });
     await refreshMembershipStateForConnectedUser(adjustment.user || targetUser);
-    emitModerationLog(defaultChatRoom, adjustment.removedDays + " timed " + (plan === "pro" ? "Pro" : "Plus") + " day(s) were removed from " + getActionTargetLabel(targetUser) + ".");
+    emitModerationLog(defaultChatRoom, adjustment.removedDays + " timed " + (plan === "pro" ? "Pro" : "Plus") + " day(s) were removed from " + communityActorName(targetUser) + ".");
     return res.json({
       ok: true,
       message: adjustment.removedDays + " " + (plan === "pro" ? "Pro" : "Plus") + " day(s) removed. " + adjustment.remainingDays + " timed day(s) remain.",
@@ -11268,12 +11466,27 @@ app.post("/admin/stripe-plus-action", async (req, res) => {
   }
 });
 
+app.get("/admin/member-management/:identifier", async (req, res) => {
+  try {
+    await requireAdminUser(req);
+    let identifier = String(req.params.identifier || "");
+    if (identifier.startsWith("anonymous-")) {
+      identifier = Object.keys(readCommunityProfiles()).find(id => anonymousMemberAlias(id) === identifier) || "";
+    }
+    const user = identifier ? await getAuthUserById(identifier) : null;
+    if (!user) return res.status(404).json({ error: "This account was not found." });
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({ ok: true, member: { id: user.id, displayName: getVerifiedMemberDisplayName(user, readCommunityProfiles()[user.id]?.displayName), email: user.email, isAdmin: isAdminUser(user) } });
+  } catch (error) { return res.status(error.statusCode || 500).json({ error: error.message }); }
+});
+
 app.post("/admin/site-blacklist", async (req, res) => {
   try {
     const adminUser = await requireAdminUser(req);
     const targetIdentifier = String(req.body?.userId || req.body?.email || req.body?.target || "").trim();
     const note = cleanText(req.body?.note, 160);
-    const reason = cleanText(req.body?.reason || "Website access revoked.", 280);
+    const reason = cleanText(req.body?.reason, 280);
+    if (!reason) return res.status(400).json({ error: "Enter the reason for the website ban." });
 
     if (!targetIdentifier) {
       return res.status(400).json({ error: "A user ID or email is required." });
@@ -11284,6 +11497,7 @@ app.post("/admin/site-blacklist", async (req, res) => {
       return res.status(404).json({ error: "No member was found for that ID or email." });
     }
 
+    if (isAdminUser(targetUser)) return res.status(403).json({ error: "Administrator accounts cannot be banned here." });
     await createModerationAction({
       userId: targetUser.id,
       userEmail: normalizeEmail(targetUser.email),
@@ -11294,6 +11508,7 @@ app.post("/admin/site-blacklist", async (req, res) => {
       adminEmail: adminUser.email,
     });
 
+    websiteBanChecks.delete(String(targetUser.id));
     const deviceLinks = await getDeviceLinksForUser(targetUser.id);
     const uniqueDeviceIds = Array.from(new Set(deviceLinks.map((row) => String(row.device_id || "").trim()).filter(Boolean)));
     await Promise.all(uniqueDeviceIds.map((deviceId) => createModerationAction({
@@ -11307,9 +11522,10 @@ app.post("/admin/site-blacklist", async (req, res) => {
       adminEmail: adminUser.email,
     }).catch(() => null)));
 
+    websiteBanChecks.delete(String(targetUser.id));
     const moderation = await summarizeModerationForTarget(targetUser);
     await refreshModerationStateForConnectedUser(targetUser);
-    emitModerationLog(defaultChatRoom, getActionTargetLabel(targetUser) + " was blocked from the website.");
+    emitModerationLog(defaultChatRoom, communityActorName(targetUser) + " was blocked from the website.");
     return res.json({
       ok: true,
       message: "Website blacklist applied.",
@@ -11338,11 +11554,13 @@ app.post("/admin/clear-site-blacklist", async (req, res) => {
       return res.status(404).json({ error: "No member was found for that ID or email." });
     }
 
+    websiteBanChecks.delete(String(targetUser.id));
     const clearedAccount = await clearModerationActionsForTarget("site_blacklist_account", targetUser);
     const clearedDevices = await clearModerationActionsForTarget("site_blacklist_device", targetUser, { includeDevices: true });
+    websiteBanChecks.delete(String(targetUser.id));
     const moderation = await summarizeModerationForTarget(targetUser);
     await refreshModerationStateForConnectedUser(targetUser);
-    emitModerationLog(defaultChatRoom, "Website block cleared for " + getActionTargetLabel(targetUser) + ".");
+    emitModerationLog(defaultChatRoom, "Website block cleared for " + communityActorName(targetUser) + ".");
 
     return res.json({
       ok: true,
@@ -11386,6 +11604,7 @@ app.post("/admin/chat-timeout", async (req, res) => {
       return res.status(404).json({ error: "No member was found for that ID or email." });
     }
 
+    if (isAdminUser(targetUser)) return res.status(403).json({ error: "Administrator accounts cannot be timed out here." });
     await clearModerationActionsForTarget("chat_timeout", targetUser);
     const expiresAt = new Date(Date.now() + durationSeconds * 1000).toISOString();
     await createModerationAction({
@@ -11409,7 +11628,7 @@ app.post("/admin/chat-timeout", async (req, res) => {
     await refreshModerationStateForConnectedUser(targetUser);
     emitModerationLog(
       defaultChatRoom,
-      getActionTargetLabel(targetUser) + " was timed out for " + formatDurationLabel(durationSeconds) + "."
+      communityActorName(targetUser) + " was timed out for " + formatDurationLabel(durationSeconds) + "."
     );
     return res.json({
       ok: true,
@@ -11445,7 +11664,7 @@ app.post("/admin/clear-chat-timeout", async (req, res) => {
       moderationTimeoutReason: "",
     }));
     await refreshModerationStateForConnectedUser(targetUser);
-    emitModerationLog(defaultChatRoom, "Chat timeout cleared for " + getActionTargetLabel(targetUser) + ".");
+    emitModerationLog(defaultChatRoom, "Chat timeout cleared for " + communityActorName(targetUser) + ".");
     return res.json({
       ok: true,
       message: "Chat timeout cleared.",
@@ -11497,7 +11716,7 @@ app.post("/admin/chat-ban", async (req, res) => {
       moderationChatBanned: true,
     }));
     await refreshModerationStateForConnectedUser(targetUser);
-    emitModerationLog(defaultChatRoom, getActionTargetLabel(targetUser) + " was chat banned.");
+    emitModerationLog(defaultChatRoom, communityActorName(targetUser) + " was chat banned.");
     return res.json({
       ok: true,
       message: "Chat ban applied.",
@@ -11531,7 +11750,7 @@ app.post("/admin/clear-chat-ban", async (req, res) => {
       moderationChatBanned: false,
     }));
     await refreshModerationStateForConnectedUser(targetUser);
-    emitModerationLog(defaultChatRoom, "Chat ban cleared for " + getActionTargetLabel(targetUser) + ".");
+    emitModerationLog(defaultChatRoom, "Chat ban cleared for " + communityActorName(targetUser) + ".");
     return res.json({
       ok: true,
       message: "Chat ban cleared.",
@@ -11834,7 +12053,7 @@ app.post("/admin/grant-pro", async (req, res) => {
     const reward = createMemberReward({ userId: targetUser.id, title: rewardTitle || "RBLXTools Pro", note, rewardType: "pro", amount: grantResult.days, adminUser, presentation: grantSource === "robux" ? "robux_checkout" : "gift", productName: rewardTitle || "RBLXTools Pro · " + grantResult.days + " days" });
     await refreshMembershipStateForConnectedUser(grantResult.user);
     emitToUserInRoom(defaultChatRoom, targetUser.id, "member-reward-ready", reward);
-    emitModerationLog(defaultChatRoom, getActionTargetLabel(targetUser) + " received " + grantResult.days + " days of " + (grantSource === "complimentary" ? "complimentary" : "Robux purchase") + " Pro.");
+    emitModerationLog(defaultChatRoom, communityActorName(targetUser) + " received " + grantResult.days + " days of " + (grantSource === "complimentary" ? "complimentary" : "Robux purchase") + " Pro.");
     return res.json({ ok: true, message: (grantSource === "complimentary" ? "Complimentary" : "Robux purchase") + " Pro granted for " + grantResult.days + " days.", member: buildPublicUser(grantResult.user), days: grantResult.days, expiresAt: grantResult.expiresAt, grantedBy: { id: adminUser.id, email: adminUser.email } });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not grant Pro access." });
@@ -11852,7 +12071,7 @@ app.post("/admin/grant-ai-tokens", async (req, res) => {
     await createModerationAction({ userId: targetUser.id, userEmail: targetUser.email, actionType: "ai_token_grant", reason: String(grantResult.amount), note, adminUserId: adminUser.id, adminEmail: adminUser.email });
     const reward = createMemberReward({ userId: targetUser.id, title: req.body?.title, note, rewardType: "tokens", amount: grantResult.amount, adminUser });
     emitToUserInRoom(defaultChatRoom, targetUser.id, "member-reward-ready", reward);
-    emitModerationLog(defaultChatRoom, getActionTargetLabel(targetUser) + " received " + grantResult.amount + " AI tokens.");
+    emitModerationLog(defaultChatRoom, communityActorName(targetUser) + " received " + grantResult.amount + " AI tokens.");
     return res.json({ ok: true, message: grantResult.amount + " AI tokens granted.", member: buildPublicUser(grantResult.user), amount: grantResult.amount, grantedBy: { id: adminUser.id, email: adminUser.email } });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not grant AI tokens." });
@@ -11875,7 +12094,7 @@ app.post("/admin/grant-discord-bot-access", async (req, res) => {
       : await grantComplimentaryUses({ appUserId: targetUser.id, uses: req.body?.uses });
     const amount = grantType === "unlimited" ? "Unlimited Uses" : `${Number.parseInt(req.body?.uses, 10)} uses`;
     await createModerationAction({ userId: targetUser.id, userEmail: targetUser.email, actionType: grantType === "unlimited" ? "discord_bot_unlimited_grant" : "discord_bot_uses_grant", reason: amount, note, adminUserId: adminUser.id, adminEmail: adminUser.email });
-    emitModerationLog(defaultChatRoom, getActionTargetLabel(targetUser) + " received complimentary Discord Bot " + amount + ".");
+    emitModerationLog(defaultChatRoom, communityActorName(targetUser) + " received complimentary Discord Bot " + amount + ".");
     return res.json({ ok: true, message: grantType === "unlimited" ? "Complimentary Unlimited Uses granted." : "Complimentary Pay by usage credited: " + result + " total uses.", member: buildPublicUser(targetUser), totalUses: grantType === "uses" ? result : null });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not grant Discord Bot access." });
@@ -14009,7 +14228,6 @@ function serializeClaimDrop(drop) {
     createdBy: drop.createdBy
       ? {
           id: drop.createdBy.id,
-          email: drop.createdBy.email,
           displayName: drop.createdBy.displayName,
           username: drop.createdBy.username,
           avatarUrl: drop.createdBy.avatarUrl,
@@ -14045,7 +14263,7 @@ function updateRecentClaimDropMessages(room, drop) {
 
   recentMessages.set(room, nextHistory.slice(-maxRecentMessages));
   persistRoomHistory(room);
-  io.to(room).emit("chat-history", recentMessages.get(room) || []);
+  io.to(room).emit("chat-history", projectChatHistory(recentMessages.get(room) || []));
 }
 
 function serializeChatRain(rain) {
@@ -14063,7 +14281,6 @@ function serializeChatRain(rain) {
     createdBy: rain.createdBy
       ? {
           id: rain.createdBy.id,
-          email: rain.createdBy.email,
           displayName: rain.createdBy.displayName,
           username: rain.createdBy.username,
           avatarUrl: rain.createdBy.avatarUrl,
@@ -14088,11 +14305,11 @@ function serializeChatRain(rain) {
 
 function emitRoomSpecials(room) {
   const state = getRoomSpecialState(room);
-  io.to(room).emit("room-specials", {
+  io.to(room).emit("room-specials", publicIdentityProjection({
     serverNow: new Date().toISOString(),
     claimDrop: serializeClaimDrop(state.claimDrop),
     chatRain: serializeChatRain(state.chatRain),
-  });
+  }, null, readCommunityProfiles()));
 }
 
 function finalizeClaimDrop(room, reason = "expired") {
@@ -14153,7 +14370,7 @@ function pushRoomMessage(room, message) {
   history.push(message);
   recentMessages.set(room, history.slice(-maxRecentMessages));
   persistRoomHistory(room);
-  io.to(room).emit("chat-message", message);
+  io.to(room).emit("chat-message", projectChatHistory(history).at(-1));
 }
 
 function clearRoomMessages(room) {
@@ -14327,7 +14544,7 @@ function updateRecentMessagesForUser(room, userId, updater) {
   });
 
   recentMessages.set(room, nextHistory.slice(-maxRecentMessages));
-  io.to(room).emit("chat-history", recentMessages.get(room) || []);
+  io.to(room).emit("chat-history", projectChatHistory(recentMessages.get(room) || []));
 }
 
 async function refreshModerationStateForConnectedUser(targetUser) {
@@ -14345,6 +14562,7 @@ async function refreshModerationStateForConnectedUser(targetUser) {
       summarizeModerationForTarget(targetUser, socket.data.currentDeviceId || "")
         .then((moderation) => {
           socket.emit("moderation-state", moderation);
+          if (moderation.websiteBlacklisted) setTimeout(() => socket.disconnect(true), 150).unref();
         })
         .catch(() => null)
     );
@@ -14393,7 +14611,7 @@ function updateConnectedMemberProfile(room, userId, updater) {
   });
 
   if (updated) {
-    io.to(room).emit("room-users", getUsers(room));
+    io.to(room).emit("room-users", publicIdentityProjection(getUsers(room), null, readCommunityProfiles()));
   }
 
   return updated;
@@ -14574,9 +14792,9 @@ io.on("connection", (socket) => {
     socket.join(currentRoom);
     addUser(currentRoom, socket.id, memberProfile);
 
-    socket.emit("chat-history", recentMessages.get(currentRoom) || []);
+    socket.emit("chat-history", projectChatHistory(recentMessages.get(currentRoom) || []));
     emitRoomSpecials(currentRoom);
-    io.to(currentRoom).emit("room-users", getUsers(currentRoom));
+    io.to(currentRoom).emit("room-users", publicIdentityProjection(getUsers(currentRoom), null, readCommunityProfiles()));
   });
 
   socket.on("chat-message", async (payload = {}) => {
@@ -14647,7 +14865,6 @@ io.on("connection", (socket) => {
       return;
     }
 
-    memberProfile = syncChatMemberProfile(memberProfile, payload);
     addUser(currentRoom, socket.id, memberProfile);
 
     const message = createChatRoomMessage(memberProfile, {
@@ -14677,7 +14894,7 @@ io.on("connection", (socket) => {
     const hearts = Array.isArray(message.heartUserIds) ? message.heartUserIds.map(String) : [];
     message.heartUserIds = hearts.includes(userId) ? hearts.filter((value) => value !== userId) : hearts.concat(userId).slice(-500);
     persistRoomHistory(currentRoom);
-    io.to(currentRoom).emit("chat-history", recentMessages.get(currentRoom) || []);
+    io.to(currentRoom).emit("chat-history", projectChatHistory(recentMessages.get(currentRoom) || []));
   });
 
   socket.on("claim-plus-drop", async () => {
@@ -14863,7 +15080,7 @@ io.on("connection", (socket) => {
     if (!currentRoom) return;
 
     removeUser(currentRoom, socket.id);
-    io.to(currentRoom).emit("room-users", getUsers(currentRoom));
+    io.to(currentRoom).emit("room-users", publicIdentityProjection(getUsers(currentRoom), null, readCommunityProfiles()));
   });
 });
 

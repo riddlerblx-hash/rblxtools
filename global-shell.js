@@ -1826,6 +1826,7 @@
     }
 
     if (moderation && moderation.websiteBlacklisted) {
+      if (location.pathname !== "/banned" && shellState.currentUser?.loggedIn && moderation.activeActions?.some(function (action) { return action.type === "site_blacklist_account"; })) location.replace("/banned");
       setChatComposeState(true, "Website access locked", moderation.websiteBlacklistReason || "Website access locked");
       setChatAlert(moderation.websiteBlacklistReason || "This browser is blocked from using the website.", "ban");
       return;
@@ -2034,8 +2035,8 @@
     if (name) {
       if (name.textContent !== profile.name) name.textContent = profile.name;
       var badge = name.parentElement.querySelector(".comment-member-tag,.member-comment-tag,.rblx-shell-chat-plus-mark");
-      var isPro = profile.plan === "pro";
-      var paid = isPro || profile.plan === "plus";
+      var isPro = !profile.anonymous && profile.plan === "pro";
+      var paid = !profile.anonymous && (isPro || profile.plan === "plus");
       if (paid) {
         if (!badge) {
           badge = document.createElement("span");
@@ -2053,6 +2054,9 @@
         name.classList.toggle("is-plus", profile.plan === "plus");
       }
     }
+    if (profile.anonymous) {
+      node.querySelectorAll("a[href*='/members/'],[data-member-profile-id],[data-asset-member-profile-id],[data-community-profile]").forEach(function (link) { link.dataset.anonymousProfile = "true"; link.removeAttribute("href"); link.setAttribute("aria-disabled", "true"); });
+    }
     var links = node.matches("[data-member-profile-id]") ? [node] : node.querySelectorAll("[data-member-profile-id]");
     Array.from(links).forEach(function (link) {
       if (link.dataset.memberProfileId !== node.dataset.liveAuthor) return;
@@ -2067,7 +2071,7 @@
     liveAuthorTimer = 0;
     if (document.hidden || loadingLiveAuthors) return;
     var nodes = Array.from(document.querySelectorAll("[data-live-author]"));
-    var ids = [...new Set(nodes.map(function (node) { return node.dataset.liveAuthor; }))].filter(function (id) { return /^[a-f0-9-]{36}$/i.test(id); });
+    var ids = [...new Set(nodes.map(function (node) { return node.dataset.liveAuthor; }))].filter(function (id) { return /^[a-f0-9-]{36}$/i.test(id) || /^anonymous-[a-f0-9]{24}$/.test(id); });
     var now = Date.now();
     var stale = ids.filter(function (id) { return (liveAuthorProfiles.get(id)?.expiresAt || 0) <= now; });
     var changed = new Set();
@@ -2130,6 +2134,8 @@
       avatarText: String((message && message.avatar) || "").trim(),
       bio: String((message && message.bio) || "").trim(),
       favoriteTools: Array.isArray(message && message.favoriteTools) ? message.favoriteTools.slice() : [],
+      anonymous: Boolean(message?.anonymous || String(message?.userId || "").startsWith("anonymous-")),
+      chatCosmeticsDisabled: Boolean(message?.chatCosmeticsDisabled),
       system: Boolean(message && message.system),
       moderationChatBanned: Boolean(message && message.moderationChatBanned),
       moderationTimeoutUntil: String((message && message.moderationTimeoutUntil) || "").trim(),
@@ -2170,10 +2176,13 @@
       profile.displayName = liveProfile.name;
       profile.avatarUrl = liveProfile.avatarUrl;
       profile.plan = liveProfile.plan;
+      profile.anonymous = Boolean(liveProfile.anonymous || profile.anonymous);
+      profile.chatCosmeticsDisabled = Boolean(liveProfile.chatCosmeticsDisabled || profile.chatCosmeticsDisabled);
       if (profile.badge.toLowerCase() === "plus") profile.badge = liveProfile.plan;
       profile.avatarText = getInitials(liveProfile.name);
     }
 
+    if (profile.anonymous) { profile.displayName = "Anonymous"; profile.username = "Anonymous"; profile.avatarUrl = ""; profile.avatarText = "A"; profile.bio = ""; profile.favoriteTools = []; profile.plan = "free"; profile.badge = ""; profile.chatCosmeticsDisabled = true; }
     if (!profile.avatarText) {
       profile.avatarText = getInitials(profile.displayName);
     }
@@ -2905,8 +2914,8 @@
     target.innerHTML = shellState.chatMessages.map(function (message, index) {
       var profile = getMessageProfile(message);
       shellState.profileCache[index] = profile;
-      var isPro = String(profile.plan || "").toLowerCase() === "pro";
-      var isPlus = String(profile.plan || "").toLowerCase() === "plus" || (!isPro && String(profile.badge || "").toLowerCase() === "plus");
+      var isPro = !profile.chatCosmeticsDisabled && String(profile.plan || "").toLowerCase() === "pro";
+      var isPlus = !profile.chatCosmeticsDisabled && (String(profile.plan || "").toLowerCase() === "plus" || (!isPro && String(profile.badge || "").toLowerCase() === "plus"));
       var isSystem = Boolean(profile.system);
       var isTimedOut = Boolean(profile.moderationTimeoutUntil && new Date(profile.moderationTimeoutUntil).getTime() > Date.now());
       var chatIdentityStyle = ' style="border:0!important;outline:0!important;box-shadow:none!important;text-decoration:none!important;text-shadow:none!important;-webkit-text-stroke:0!important"';
@@ -2915,7 +2924,7 @@
           '<span class="rblx-shell-chat-avatar-fallback" style="display:none;">' + escapeHtml(profile.avatarText) + "</span>"
         : '<span class="rblx-shell-chat-avatar-fallback">' + escapeHtml(profile.avatarText) + "</span>";
       var badgeMarkup = "";
-      var leaderboardRank = shellState.chatLeaderboardRanks[String(profile.userId || "")] || null;
+      var leaderboardRank = profile.chatCosmeticsDisabled ? null : (shellState.chatLeaderboardRanks[String(profile.userId || "")] || null);
       var leaderboardMarkup = leaderboardRank
         ? '<span class="rblx-shell-chat-leaderboard-rank is-' + leaderboardRank.tone + '" title="Leaderboard rank">#' + leaderboardRank.rank + '</span>'
         : "";
@@ -2925,7 +2934,7 @@
         : '<div class="rblx-shell-chat-text">' + escapeHtml(message.text) + "</div>";
       var heartUserIds = Array.isArray(message && message.heartUserIds) ? message.heartUserIds.map(String) : [];
       var viewerId = String((shellState.currentUser && shellState.currentUser.userId) || "");
-      var hearted = Boolean(viewerId && heartUserIds.includes(viewerId));
+      var hearted = Boolean(viewerId && (heartUserIds.includes(viewerId) || heartUserIds.includes(String(getCachedAuthUser()?.publicAlias || ""))));
       var chatActions = !isSystem
         ? '<div class="rblx-shell-chat-actions"><button type="button" class="rblx-shell-chat-action' + (hearted ? ' is-active' : '') + '" data-chat-action="heart" data-chat-index="' + index + '">&#10084; ' + heartUserIds.length + '</button><button type="button" class="rblx-shell-chat-action" data-chat-action="reply" data-chat-index="' + index + '">&#8618; Reply</button></div>'
         : "";
@@ -3072,6 +3081,7 @@
   }
 
   function openProfileModal(message, anchorEl) {
+    if (message?.anonymous || String(message?.userId || "").startsWith("anonymous-")) return;
     var index = message && message.__chatIndex != null ? Number(message.__chatIndex) : -1;
     if (!shellState.currentProfile || !shellState.currentProfile.displayName) {
       refreshCurrentProfile();
@@ -3117,7 +3127,8 @@
       shellState.profileBio.textContent = profile.bio || "No bio added yet.";
       shellState.profileBio.classList.toggle("is-empty", !profile.bio);
     }
-    shellState.profileUserId.textContent = profile.userId || "N/A";
+    shellState.profileUserId.textContent = shellState.isAdmin ? (profile.userId || "N/A") : "";
+    shellState.profileUserId.closest(".rblx-shell-profile-row").hidden = !shellState.isAdmin;
     if (shellState.profilePlanValue) {
       shellState.profilePlanValue.textContent = profile.plan ? profile.plan.charAt(0).toUpperCase() + profile.plan.slice(1) : "Free";
     }
@@ -3671,6 +3682,108 @@
     return button;
   }
 
+  function initAdminMemberMenus() {
+    var scheduled = false;
+    function identifier(node) {
+      var data = node.dataset || {};
+      var id = data.memberProfileId || data.assetMemberProfileId || data.communityProfileUserId || data.communityProfile || data.liveAuthor || data.memberId || "";
+      if (!id && node.getAttribute("href")) {
+        var match = node.getAttribute("href").match(new RegExp("/members/([^/?#]+)"));
+        if (match) id = decodeURIComponent(match[1]);
+      }
+      return /^(?:anonymous-[a-f0-9]{24}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(id) ? id : "";
+    }
+    function addMenu(target, id) {
+      if (!shellState.isAdmin || !id || !target?.parentElement || target.dataset.adminMemberAttached) return;
+      target.dataset.adminMemberAttached = "true";
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "rblx-admin-member-dots";
+      button.dataset.adminMemberTarget = id;
+      button.title = "Manage member";
+      button.setAttribute("aria-label", "Manage member");
+      button.textContent = "⋯";
+      target.insertAdjacentElement("afterend", button);
+    }
+    function scan() {
+      scheduled = false;
+      if (!shellState.isAdmin) document.querySelectorAll(".rblx-admin-member-dots").forEach(function (button) { button.previousElementSibling?.removeAttribute("data-admin-member-attached"); button.remove(); });
+      var identities = document.querySelectorAll('a[href*="/members/"],[data-member-profile-id],[data-asset-member-profile-id],[data-community-profile-user-id],.ai-community-comment [data-community-profile],.leaderboard-row[data-member-id]');
+      identities.forEach(function (node) {
+        var id = identifier(node);
+        if (!id) return;
+        if (id.startsWith("anonymous-")) {
+          if (node.tagName === "A") node.removeAttribute("href");
+          node.setAttribute("aria-disabled", "true");
+          node.dataset.anonymousProfile = "true";
+        }
+        var target = node.matches(".leaderboard-row") ? node.querySelector(".leaderboard-name") : node;
+        if (target && (!target.textContent.trim() || /avatar/i.test(target.className || ""))) return;
+        if (target && !target.closest(".rblx-shell-chat-message")) addMenu(target, id);
+      });
+      document.querySelectorAll(".rblx-shell-chat-message[data-live-author]").forEach(function (row) {
+        var id = identifier(row);
+        if (id.startsWith("anonymous-")) row.querySelectorAll("[data-chat-action=profile]").forEach(function (button) { button.dataset.anonymousProfile = "true"; button.setAttribute("aria-disabled", "true"); });
+        addMenu(row.querySelector(".rblx-shell-chat-name-button"), id);
+      });
+      var profileHeading = document.querySelector("#memberCard .member-copy h1");
+      if (profileHeading) {
+        var id = location.pathname.split("/members/")[1] || "";
+        if (id) addMenu(profileHeading, id);
+      }
+    }
+    function schedule() { if (!scheduled) { scheduled = true; requestAnimationFrame(scan); } }
+    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("rblxtools-session-ready", schedule);
+    document.addEventListener("click", function (event) {
+      var blocked = event.target.closest?.("[data-anonymous-profile]");
+      if (blocked && !event.target.closest(".rblx-admin-member-dots")) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+      var trigger = event.target.closest?.("[data-admin-member-target]");
+      if (!trigger || !shellState.isAdmin) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openAdminMemberMenu(trigger.dataset.adminMemberTarget);
+    }, true);
+    schedule();
+  }
+
+  async function openAdminMemberMenu(identifier) {
+    if (!shellState.isAdmin || document.getElementById("rblxMemberAdminDialog")) return;
+    var dialog = document.createElement("dialog");
+    dialog.id = "rblxMemberAdminDialog";
+    dialog.dataset.rblxShellOverlay = "true";
+    dialog.className = "rblx-member-admin-dialog";
+    dialog.innerHTML = '<h2>Manage member</h2><p data-admin-identity>Loading account…</p><div class="rblx-member-admin-actions"><button type="button" data-admin-copy disabled>Copy user ID</button></div><label>Moderation reason<textarea data-admin-reason rows="3" maxlength="280" placeholder="Explain the action to the member"></textarea></label><label>Timeout duration (minutes)<input data-admin-minutes type="number" min="1" max="40320" value="10"></label><p data-admin-status role="status"></p><div class="rblx-member-admin-actions"><button type="button" data-admin-timeout disabled>Timeout chat</button><button type="button" data-admin-ban disabled>Ban website account</button><button type="button" data-admin-close>Close</button></div>';
+    document.body.appendChild(dialog);
+    dialog.addEventListener("close", function () { dialog.remove(); });
+    dialog.querySelector("[data-admin-close]").onclick = function () { dialog.close(); };
+    dialog.showModal();
+    var status = dialog.querySelector("[data-admin-status]");
+    try {
+      var data = await authApiRequest("/admin/member-management/" + encodeURIComponent(identifier), { method: "GET", cache: "no-store" });
+      var member = data.member;
+      dialog.querySelector("[data-admin-identity]").textContent = member.displayName + " · " + member.id;
+      var copy = dialog.querySelector("[data-admin-copy]");
+      copy.disabled = false;
+      copy.onclick = async function () { try { await navigator.clipboard.writeText(member.id); status.textContent = "User ID copied."; } catch (_error) { status.textContent = "Could not copy the ID. Select it above."; } };
+      var timeout = dialog.querySelector("[data-admin-timeout]"), ban = dialog.querySelector("[data-admin-ban]");
+      timeout.disabled = ban.disabled = Boolean(member.isAdmin);
+      if (member.isAdmin) status.textContent = "Administrator accounts are protected.";
+      async function act(button, endpoint, values) {
+        var reason = dialog.querySelector("[data-admin-reason]").value.trim();
+        if (!reason) { status.textContent = "A written moderation reason is required."; return; }
+        timeout.disabled = ban.disabled = true;
+        try {
+          var result = await authApiRequest(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ userId: member.id, reason: reason }, values)) });
+          status.textContent = result.message || "Moderation action applied.";
+        } catch (error) { status.textContent = error.message; }
+        finally { timeout.disabled = ban.disabled = false; }
+      }
+      timeout.onclick = function () { var minutes = Number(dialog.querySelector("[data-admin-minutes]").value); if (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320) { status.textContent = "Choose a valid timeout duration."; return; } act(timeout, "/admin/chat-timeout", { minutes: minutes }); };
+      ban.onclick = function () { if (window.confirm("Ban this member from RBLXTools?")) act(ban, "/admin/site-blacklist", {}); };
+    } catch (error) { status.textContent = error.message; }
+  }
+
   function initToolBookmarkControls() {
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", initToolBookmarkControls, { once: true });
@@ -3684,8 +3797,22 @@
       card.parentNode.insertBefore(wrapper, card);
       wrapper.appendChild(card);
       wrapper.appendChild(createToolBookmark(tool, true));
+      var reportButton = document.createElement("button");
+      reportButton.type = "button";
+      reportButton.className = "rblx-home-tool-report";
+      reportButton.textContent = "⚠";
+      reportButton.dataset.toolReportTarget = bookmarkTools[tool];
+      reportButton.dataset.toolReportPage = tool;
+      reportButton.title = "Report issue with " + bookmarkTools[tool];
+      reportButton.setAttribute("aria-label", reportButton.title);
+      wrapper.appendChild(reportButton);
     });
     var tool = canonicalBookmarkPath(location.pathname);
+    if (!tool && document.querySelector(".rblx-home-tool-report") && !document.querySelector('script[src*="tool-report.js"]')) {
+      var homeReportScript = document.createElement("script");
+      homeReportScript.src = "/tool-report.js?v=20261216-report-v2";
+      document.body.appendChild(homeReportScript);
+    }
     if (!tool || document.getElementById("rblxToolActions")) return;
     var heading = document.querySelector("#rblxShellPage .tool-card-title, #roblox-ugc-title, #rblx-hub-title");
     if (tool === "/ugc-ai") heading = document.querySelector(".ugc-left .ugc-control-head");
@@ -3710,10 +3837,10 @@
       row.appendChild(actions);
     }
     var report = document.querySelector(".tool-report-trigger");
-    if (report) actions.appendChild(report);
-    else if (!document.querySelector('script[src*="tool-report.js"]')) {
+    if (report) { report.onclick = null; report.dataset.toolReportTarget = actions.dataset.toolName; report.textContent = "Report issue"; actions.appendChild(report); }
+    if (!window.RBLXToolsToolReport && !document.querySelector('script[src*="report-v2"]')) {
       var reportScript = document.createElement("script");
-      reportScript.src = "/tool-report.js?v=20261216-favorite-actions";
+      reportScript.src = "/tool-report.js?v=20261216-report-v2";
       document.body.appendChild(reportScript);
     }
   }
@@ -3780,7 +3907,7 @@
   var profilePreviewRequest = 0;
   function profilePreviewIdMarkup(profileId, allowed) {
     var style = ' style="overflow:hidden;max-width:205px;color:#7f94ae;font-size:8px;font-weight:700;letter-spacing:.015em;text-overflow:ellipsis;white-space:nowrap"';
-    return profileId ? '<small class="rblx-shell-profile-preview-id"' + style + '>User ID: ' + escapeHtml(profileId) + '</small>' : '<small class="rblx-shell-profile-preview-id"' + style + ' hidden></small>';
+    return profileId && allowed && shellState.isAdmin ? '<small class="rblx-shell-profile-preview-id"' + style + '>User ID: ' + escapeHtml(profileId) + '</small>' : '<small class="rblx-shell-profile-preview-id"' + style + ' hidden></small>';
   }
   function ensureProfilePreview() {
     if (profilePreview) return profilePreview;
@@ -3803,7 +3930,7 @@
   // Start the two small member lookups while cards/messages are rendered, so a
   // hover can use cached identity and follower data instead of making users wait.
   function warmProfilePreview(profile) {
-    if (profile && profile.skipLookup) return;
+    if (profile && (profile.skipLookup || profile.anonymous || String(profile.userId || "").startsWith("anonymous-"))) return;
     var profileId = String(profile && profile.userId || "");
     if (!profileId) return;
     var headers = getToken() ? { Authorization: 'Bearer ' + getToken() } : {};
@@ -3824,7 +3951,7 @@
   }
 
   function previewProfile(profile, eventOrAnchor) {
-    if (!profile) return;
+    if (!profile || profile.anonymous || String(profile.userId || "").startsWith("anonymous-")) return;
     if (profilePreviewHideTimer) window.clearTimeout(profilePreviewHideTimer);
     var preview = ensureProfilePreview();
     var profileId = String(profile.userId || "");
@@ -3855,7 +3982,7 @@
           var stats = profilePreview.querySelector('.rblx-shell-profile-preview-stats');
           if (stats) stats.textContent = Number(payload.followerCount || 0) + ' followers · ' + Number(payload.followingCount || 0) + ' following';
           var memberIdLine = profilePreview.querySelector('.rblx-shell-profile-preview-id');
-          if (memberIdLine && payload.canViewMemberId) { memberIdLine.hidden = false; memberIdLine.textContent = 'User ID: ' + profileId; }
+          if (memberIdLine && payload.canViewMemberId && shellState.isAdmin) { memberIdLine.hidden = false; memberIdLine.textContent = 'User ID: ' + profileId; }
         }
       }).catch(function () {}).finally(function () { delete profilePreviewStatsCache[profileId + ':loading']; });
     }
@@ -3921,7 +4048,7 @@
   window.RBLXToolsMembers = {
     href: function (userId) {
       var id = String(userId || "").trim();
-      return id ? "/members/" + encodeURIComponent(id) : "";
+      return id && !id.startsWith("anonymous-") ? "/members/" + encodeURIComponent(id) : "";
     },
     open: function (userId) {
       var href = this.href(userId);
@@ -4142,6 +4269,7 @@
         : null;
 
       if (response.ok) return payload || {};
+      if (payload?.websiteBlacklisted) { location.replace("/banned"); throw new Error(payload.error || "Website access revoked."); }
 
       if (isTemporaryAuthStatus(response.status) && attempt === 0) {
         await waitForAuthRetry(600);
@@ -4859,6 +4987,7 @@
       });
 
       shellState.socket.on("public-author-updated", invalidateLiveAuthor);
+      shellState.socket.on("public-privacy-updated", function () { liveAuthorProfiles.clear(); profilePreviewStatsCache = Object.create(null); profilePreviewMemberCache = Object.create(null); hideProfilePreview(); scheduleLiveAuthors(); });
       shellState.socket.on("chat-history", function (history) {
           console.log("[RBLX chat] history", Array.isArray(history) ? history.length : history);
         var messages = Array.isArray(history) ? history.filter(function (message) {
@@ -5798,6 +5927,7 @@
       if (generation !== shellState.authGeneration) return;
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
+          if (response.status === 403 && (await response.clone().json().catch(function () { return null; }))?.websiteBlacklisted) { location.replace("/banned"); return; }
           setChatAuthToken("");
           clearLegacyAuthTokenCache();
           saveCachedAuthUser(null);
@@ -5910,6 +6040,7 @@
         if (generation !== shellState.authGeneration) return getImmediateUserState();
         if (!response.ok) {
           if (response.status === 401 || response.status === 403) {
+            if (response.status === 403 && (await response.clone().json().catch(function () { return null; }))?.websiteBlacklisted) { location.replace("/banned"); return getImmediateUserState(); }
             setChatAuthToken("");
             clearLegacyAuthTokenCache();
             saveCachedAuthUser(null);
@@ -7851,6 +7982,7 @@
     initQuestInteractions();
     renderToolBookmarks();
     initToolBookmarkControls();
+    initAdminMemberMenus();
     initSharedToolShowcase();
     initSharedToolActivityFeed();
     initSharedToolStats();

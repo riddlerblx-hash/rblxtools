@@ -317,6 +317,7 @@ function buildSupportEmbedsV2(report) {
     { name: "Reporter Email", value: formatField(report.reporter?.email), inline: true },
     { name: "Discord Username", value: formatField(report.reporter?.discordUsername), inline: true },
     { name: "Reporter Name", value: formatField(report.reporter?.displayName), inline: true },
+    { name: "RBLXTools Username", value: formatField(report.reporter?.username), inline: true },
   ];
 
   if (report.reportedUserId) {

@@ -1797,6 +1797,18 @@
                     <div id="acctDangerStatus" class="acct-status"></div>
                   </section>
 
+                  <section class="acct-block" data-account-section="settings">
+                    <h3 class="acct-section-title">Privacy &amp; Appearance</h3>
+                    <p class="acct-section-copy">Control how your account appears to other RBLXTools members.</p>
+                    <div class="acct-form">
+                      <label class="acct-field-label"><input type="checkbox" id="acctAnonymousMode"> Anonymous mode</label>
+                      <p class="acct-section-copy">Your name and picture appear as Anonymous in public activity, chat, comments and leaderboards. Your public profile is hidden. Staff can still administer your account.</p>
+                      <label class="acct-field-label"><input type="checkbox" id="acctHideChatCosmetics"> Hide my chat cosmetics</label>
+                      <p class="acct-section-copy">Use a plain chat name and hide your membership and leaderboard cosmetics.</p>
+                      <button type="button" class="acct-button" id="acctSavePrivacy" disabled>Save privacy settings</button>
+                      <p class="acct-status" id="acctPrivacyStatus" role="status"></p>
+                    </div>
+                  </section>
                   <section class="acct-block acct-discord-block" data-account-section="settings">
                     <div class="acct-section-kicker">Discord Tools</div>
                     <h3 class="acct-section-title">Connect your Discord</h3>
@@ -3350,7 +3362,8 @@
         if (els.acctPlusDaysLeft) els.acctPlusDaysLeft.textContent = state.user.plusDaysLeft != null ? String(state.user.plusDaysLeft) : "0";
         if (els.acctPlusExpiresAt) els.acctPlusExpiresAt.textContent = formatPlusExpiry(state.user.plusExpiresAt || state.user.complimentaryExpiresAt || state.user.currentPeriodEndAt);
         if (els.acctBillingRenewal) els.acctBillingRenewal.textContent = formatPlusExpiry(state.user.plusExpiresAt || state.user.complimentaryExpiresAt || state.user.currentPeriodEndAt);
-        els.acctUserId.textContent = state.user.id || "-";
+        els.acctUserId.textContent = state.user.isAdmin ? (state.user.id || "-") : "";
+        els.acctUserId.closest(".acct-pill-card").hidden = !state.user.isAdmin;
         if (els.acctCustomerId) els.acctCustomerId.textContent = state.user.stripeCustomerId || "Not connected";
         renderProfilePresentation();
         loadPublicProfileStats();
@@ -3476,6 +3489,36 @@
           setStatus(statusElement, error.message || "Could not open Stripe portal.", "error");
           button.disabled = false;
         }
+      }
+
+      var privacyLoadedFor = "";
+      async function loadPrivacySettings() {
+        if (!state.user?.id || privacyLoadedFor === state.user.id) return;
+        var status = document.getElementById("acctPrivacyStatus");
+        var save = document.getElementById("acctSavePrivacy");
+        save.disabled = true;
+        try {
+          var result = await apiRequest("/api/account/privacy", { method: "GET" });
+          document.getElementById("acctAnonymousMode").checked = result.privacy.anonymous;
+          document.getElementById("acctHideChatCosmetics").checked = result.privacy.chatCosmeticsDisabled;
+          privacyLoadedFor = state.user.id;
+          save.disabled = false;
+          setStatus(status, "", "");
+        } catch (error) { setStatus(status, error.message || "Could not load privacy settings.", "error"); }
+      }
+
+      async function savePrivacySettings() {
+        var save = document.getElementById("acctSavePrivacy");
+        var status = document.getElementById("acctPrivacyStatus");
+        save.disabled = true;
+        try {
+          var result = await apiRequest("/api/account/privacy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ anonymous: document.getElementById("acctAnonymousMode").checked, chatCosmeticsDisabled: document.getElementById("acctHideChatCosmetics").checked }) });
+          document.getElementById("acctAnonymousMode").checked = result.privacy.anonymous;
+          document.getElementById("acctHideChatCosmetics").checked = result.privacy.chatCosmeticsDisabled;
+          setStatus(status, "Privacy settings saved.", "success");
+          window.dispatchEvent(new CustomEvent("rblxtools-privacy-updated", { detail: result.privacy }));
+        } catch (error) { setStatus(status, error.message || "Could not save privacy settings.", "error"); }
+        finally { save.disabled = false; }
       }
 
       async function syncCommunityProfileAvatar() {
@@ -4048,6 +4091,7 @@
           }
           if (persist !== false) saveAccountTabPreference(name);
           if (name === "bot") { requestAnimationFrame(function () { drawBotChart(state.botDashboard?.server?.activityByDate || {}); }); loadBotDashboard(); }
+          if (name === "settings") loadPrivacySettings();
           if (name === "billing") loadBillingDetails();
           if (name === "referrals") loadReferralDashboard();
           if (name === "rewards") loadRewardHistory();
@@ -4106,7 +4150,7 @@
         else if (active === "referrals") return loadReferralDashboard();
         else if (active === "rewards") return loadRewardHistory();
         else if (active === "levels" || active === "rakeback") return loadRewardsLevels();
-        else return loadDiscordLinkStatus();
+        else return Promise.all([loadDiscordLinkStatus(), loadPrivacySettings()]);
       }
       loadProfile();
       syncBioCount();
@@ -4289,6 +4333,7 @@
       if (els.acctDeleteConfirmButton) {
         els.acctDeleteConfirmButton.addEventListener("click", confirmDeleteAccount);
       }
+      document.getElementById("acctSavePrivacy").addEventListener("click", savePrivacySettings);
       els.acctSaveProfileButton.addEventListener("click", saveProfileChanges);
       els.acctClearProfileButton.addEventListener("click", clearProfileChanges);
       if (els.acctBioInput) {

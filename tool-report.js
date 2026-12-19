@@ -1,21 +1,70 @@
 (function () {
+  if (window.RBLXToolsToolReport) return;
+  var assetTools = ["Clothing", "UGC", "UGC Downloader", "Media", "Media Downloader", "Audio", "Audio Downloader", "Animations"];
+  function attachmentData(file) {
+    if (!file) return Promise.resolve(null);
+    if (file.size > 5 * 1024 * 1024) return Promise.reject(new Error("Attachments must be 5 MB or smaller."));
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve({ name: file.name, type: file.type, dataUrl: reader.result }); };
+      reader.onerror = function () { reject(new Error("Could not read the attachment.")); };
+      reader.readAsDataURL(file);
+    });
+  }
+  function open(tool, page) {
+    if (document.querySelector(".tool-report-overlay")) return;
+    var hasAssetUrl = assetTools.includes(tool);
+    var overlay = document.createElement("div");
+    overlay.className = "tool-report-overlay";
+    overlay.dataset.rblxShellOverlay = "true";
+    overlay.innerHTML = '<form class="tool-report-modal" role="dialog" aria-modal="true" aria-labelledby="toolReportTitle"><h2 id="toolReportTitle"></h2><p>Tell our support team what went wrong. Account details are sent privately to staff and are never included in the public report.</p><label>Reason<select id="toolReportReason"><option value="feature">Tool issue</option>' + (hasAssetUrl ? '<option value="download">Downloadable content</option>' : '') + '<option value="performance">Slow loading or performance</option><option value="display">Display or layout issue</option><option value="other">Other</option></select></label>' + (hasAssetUrl ? '<label id="toolReportUrl" hidden>Roblox item URL or asset ID<input id="toolReportItemUrl" type="text" maxlength="500" placeholder="Roblox URL or asset ID"></label>' : '') + '<label>What happened?<textarea id="toolReportDetails" required maxlength="1800" placeholder="Tell us what happened and what you expected."></textarea></label><label>Attachment (optional, up to 5 MB)<input id="toolReportAttachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,.txt"></label><label id="toolReportContact">Contact email (optional for guests)<input id="toolReportContactEmail" type="email" maxlength="160" placeholder="you@example.com"></label><p id="toolReportStatus" role="status" aria-live="polite"></p><div class="tool-report-actions"><button type="button" class="tool-report-cancel">Cancel</button><button class="tool-report-submit">Send report</button></div></form>';
+    overlay.querySelector("h2").textContent = "Report " + tool;
+    try { if (JSON.parse(localStorage.getItem("rblxtools_auth_user") || "null")?.id) overlay.querySelector("#toolReportContact").hidden = true; } catch (_error) {}
+    document.body.appendChild(overlay);
+    var form = overlay.querySelector("form"), reason = form.querySelector("#toolReportReason"), itemField = form.querySelector("#toolReportUrl"), itemInput = form.querySelector("#toolReportItemUrl"), status = form.querySelector("#toolReportStatus");
+    function close() { document.removeEventListener("keydown", keyHandler); overlay.remove(); }
+    function keyHandler(event) { if (event.key === "Escape" && !form.querySelector(".tool-report-submit").disabled) close(); }
+    document.addEventListener("keydown", keyHandler);
+    reason.addEventListener("change", function () { if (itemField) { itemField.hidden = reason.value !== "download"; itemInput.required = !itemField.hidden; } });
+    overlay.querySelector(".tool-report-cancel").onclick = close;
+    overlay.addEventListener("click", function (event) { if (event.target === overlay && !form.querySelector(".tool-report-submit").disabled) close(); });
+    form.onsubmit = async function (event) {
+      event.preventDefault();
+      var submit = form.querySelector(".tool-report-submit");
+      if (submit.disabled) return;
+      submit.disabled = true;
+      status.textContent = "Sending your report…";
+      try {
+        var file = form.querySelector("#toolReportAttachment").files[0];
+        var body = { tool: tool, title: tool + " report", body: form.querySelector("#toolReportDetails").value.trim(), reason: reason.options[reason.selectedIndex].text, itemUrl: itemInput && !itemField.hidden ? itemInput.value.trim() : "", pageUrl: page || location.pathname, contactEmail: form.querySelector("#toolReportContactEmail").value.trim(), attachment: await attachmentData(file) };
+        var response = await fetch("/api/community-posts/bug-reports", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        var result = await response.json().catch(function () { return {}; });
+        if (!response.ok) throw new Error(result.error || "Could not submit your report. Please try again.");
+        form.innerHTML = '<h2>Report received</h2><p>Your report was sent to the support team and added to Community Bug Reports.</p><div class="tool-report-actions"><button type="button" class="tool-report-submit">Done</button></div>';
+        form.querySelector("button").onclick = close;
+      } catch (error) { status.textContent = error.message; submit.disabled = false; }
+    };
+    reason.focus();
+  }
+  window.RBLXToolsToolReport = { open: open };
+  document.addEventListener("click", function (event) {
+    var trigger = event.target.closest?.("[data-tool-report-target]");
+    if (!trigger) return;
+    event.preventDefault();
+    open(trigger.dataset.toolReportTarget, trigger.dataset.toolReportPage);
+  });
   var actionRow = document.getElementById("rblxToolActions");
-  var tool = document.body.dataset.toolReport || (actionRow && actionRow.dataset.toolName);
-  if (!tool || document.querySelector(".tool-report-trigger")) return;
-  var hasAssetUrl = ["Clothing", "UGC Downloader", "Media Downloader", "Audio Downloader", "Animations"].includes(tool);
-  var css = '.tool-report-trigger{display:block;width:100%;margin:10px 0 0;padding:11px 16px;border:1px solid #ff7182;border-radius:11px;background:#241c29;color:#fff;font:800 13px sans-serif;cursor:pointer}.tool-report-trigger:hover{background:#382031}.rblx-cleaner-actions+.tool-report-trigger{margin-top:12px}.tool-report-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:20px;background:rgba(3,7,15,.72);backdrop-filter:blur(10px)}.tool-report-modal{width:min(100%,520px);padding:26px;border:1px solid rgba(255,130,150,.35);border-radius:22px;background:linear-gradient(145deg,#18243b,#170e1b);color:#fff;font-family:sans-serif}.tool-report-modal label{display:grid;gap:7px;margin:14px 0;font-weight:800;font-size:13px}.tool-report-modal label[hidden]{display:none}.tool-report-modal input,.tool-report-modal select,.tool-report-modal textarea{width:100%;padding:12px;border:1px solid #46587b;border-radius:10px;background:#0f1726;color:#fff;font:inherit}.tool-report-modal textarea{min-height:105px}.tool-report-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}.tool-report-actions button{padding:11px 15px;border:0;border-radius:10px;font-weight:900;cursor:pointer}.tool-report-submit{background:#ff394b;color:#fff}';
-  document.head.insertAdjacentHTML('beforeend','<style>'+css+'</style>');
-  var trigger = document.createElement('button');
-  trigger.className = 'tool-report-trigger'; trigger.type = 'button'; trigger.textContent = 'Report a problem';
-  var primary = document.querySelector('#ugcButton,#templateButton,#downloadButton,#fetchButton,#audioButton,#processBtn,#generateButton,#animationButton');
-  var backgroundActions = document.querySelector('.rblx-cleaner-actions');
-  if (actionRow) actionRow.appendChild(trigger); else if (backgroundActions) backgroundActions.insertAdjacentElement('afterend', trigger); else if (primary) primary.insertAdjacentElement('afterend', trigger); else document.querySelector('main').appendChild(trigger);
-  trigger.onclick = async function () {
-    var urlField = !hasAssetUrl ? '' : '<label id="toolReportUrl">Roblox item URL (required)<input id="toolReportItemUrl" type="url" placeholder="https://www.roblox.com/catalog/..." required></label>';
-    document.body.insertAdjacentHTML('beforeend','<div class="tool-report-overlay" data-rblx-shell-overlay="true"><form class="tool-report-modal"><h2>Report '+tool+'</h2><p>Reports are sent to Community Bug Reports.</p><label>Reason<select id="toolReportReason"><option value="download">'+(hasAssetUrl?'Downloadable Content':'Tool issue')+'</option><option value="other">Other</option></select></label>'+urlField+'<label>Please further explain your issue<textarea id="toolReportDetails" required placeholder="Tell us what happened and what you expected."></textarea></label><label>Attachment (optional)<input id="toolReportAttachment" type="file" accept="image/*,.txt"></label><div class="tool-report-actions"><button type="button" class="tool-report-cancel">Cancel</button><button class="tool-report-submit">Send report</button></div></form></div>');
-    var overlay=document.querySelector('.tool-report-overlay'), reason=document.getElementById('toolReportReason'), url=document.getElementById('toolReportUrl'), link=document.getElementById('toolReportItemUrl');
-    reason.onchange=function(){var needsUrl=reason.value==='download'; if(url) url.hidden=!needsUrl; if(link) link.required=needsUrl;};
-    overlay.querySelector('.tool-report-cancel').onclick=function(){overlay.remove()};
-    overlay.querySelector('form').onsubmit=async function(e){e.preventDefault();var file=document.getElementById('toolReportAttachment').files[0];var body=['Tool: '+tool,(link&&link.value?'Roblox URL: '+link.value:''),'Details: '+document.getElementById('toolReportDetails').value,(file?'Attachment supplied: '+file.name:'')].filter(Boolean).join('\n\n');var submit=overlay.querySelector('.tool-report-submit');submit.disabled=true;var r=await fetch('/api/community-posts/bug-reports',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:tool+' report',body:body,tool:tool})});if(!r.ok){submit.disabled=false;alert((await r.json().catch(function(){return{}})).error||'Could not send report.');return}overlay.querySelector('.tool-report-modal').innerHTML='<h2>Thank you</h2><p>Your report has been sent to Community Bug Reports. Our team will look into it.</p><div class="tool-report-actions"><button type="button" class="tool-report-submit">OK</button></div>';overlay.querySelector('.tool-report-submit').onclick=function(){overlay.remove()};};
-  };
+  var tool = document.body.dataset.toolReport || actionRow?.dataset.toolName;
+  if (tool && !document.querySelector(".tool-report-trigger")) {
+    var trigger = document.createElement("button");
+    trigger.className = "tool-report-trigger";
+    trigger.type = "button";
+    trigger.textContent = "Report issue";
+    trigger.dataset.toolReportTarget = tool;
+    if (actionRow) actionRow.appendChild(trigger);
+    else {
+      var target = document.querySelector("#ugcButton,#templateButton,#downloadButton,#fetchButton,#audioButton,#processBtn,#generateButton,#animationButton,.rblx-cleaner-actions");
+      if (target) target.insertAdjacentElement("afterend", trigger);
+    }
+  }
 }());
