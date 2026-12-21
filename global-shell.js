@@ -459,7 +459,8 @@
   var shellState = {
     chatMessages: [],
     chatLeaderboardRanks: {},
-    chatLeaderboardRanksRequested: false,
+    chatLeaderboardRanksRefreshing: false,
+    chatLeaderboardRanksLoaded: false,
     chatList: null,
     chatInput: null,
     chatSendButton: null,
@@ -2981,6 +2982,20 @@
     window.setTimeout(function () { heart.remove(); }, 900);
   }
 
+  function buildChatReplyContext(replyTo, messagesById) {
+    var id = String(replyTo?.id || "");
+    if (!id) return "";
+    var original = messagesById.get(id);
+    if (!original) {
+      return '<div class="rblx-shell-chat-reply-context"><strong>↪ Reply to an earlier message</strong><span>Original message unavailable</span></div>';
+    }
+    var anonymous = original.anonymous || String(original.userId || "").startsWith("anonymous-");
+    var name = anonymous ? "Anonymous" : (original.displayName || original.name || original.username || "Member");
+    var preview = String(original.text || "").trim().slice(0,120);
+    return '<button class="rblx-shell-chat-reply-context" type="button" data-chat-reply-jump="' + escapeHtml(id) + '" title="Jump to original message"><strong>↪ Replying to ' + escapeHtml(name) + '</strong>' +
+      (preview ? '<span>' + escapeHtml(preview) + '</span>' : '') + '</button>';
+  }
+
   function renderChatMessages(target, messages, options) {
     var settings = options || {};
     var previousScrollTop = target.scrollTop;
@@ -2992,6 +3007,7 @@
     shellState.chatMessages = (Array.isArray(messages) ? messages : []).filter(function (message) {
       return !(message && message.specialType === "toolActivity");
     });
+    var messagesById = new Map(shellState.chatMessages.filter(function (message) { return message?.id; }).map(function (message) { return [String(message.id), message]; }));
     shellState.profileCache = [];
     target.innerHTML = shellState.chatMessages.map(function (message, index) {
       var profile = getMessageProfile(message);
@@ -3005,10 +3021,7 @@
         ? '<img class="rblx-shell-chat-avatar-image"' + chatIdentityStyle + ' src="' + escapeHtml(profile.avatarUrl) + '" alt="" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\';" />' +
           '<span class="rblx-shell-chat-avatar-fallback" style="display:none;">' + escapeHtml(profile.avatarText) + "</span>"
         : '<span class="rblx-shell-chat-avatar-fallback">' + escapeHtml(profile.avatarText) + "</span>";
-      var leaderboardRank = profile.chatCosmeticsDisabled ? null : (shellState.chatLeaderboardRanks[String(profile.userId || "")] || null);
-      var leaderboardMarkup = leaderboardRank
-        ? '<span class="rblx-shell-chat-leaderboard-rank is-' + leaderboardRank.tone + '" title="Leaderboard rank">#' + leaderboardRank.rank + '</span>'
-        : "";
+      var leaderboardMarkup = profile.chatCosmeticsDisabled ? "" : renderLeaderboardBadges(profile.userId);
       var nameClass = isPro ? ' class="rblx-shell-chat-name-text is-pro"' : (isPlus ? ' class="rblx-shell-chat-name-text is-plus"' : ' class="rblx-shell-chat-name-text"');
       var messageBody = message && message.specialType === "claimDrop" && message.claimDrop
         ? buildClaimDropMessage(message, message.claimDrop)
@@ -3021,7 +3034,7 @@
         : "";
 
         return (
-        '<article class="rblx-shell-chat-message' + (isSystem ? ' is-system' : '') + '" data-live-author="' + escapeHtml(isSystem ? '' : profile.userId) + '" data-live-author-part="chat" data-chat-index="' + index + '">' +
+        '<article class="rblx-shell-chat-message' + (isSystem ? ' is-system' : '') + '" data-live-author="' + escapeHtml(isSystem ? '' : profile.userId) + '" data-live-author-part="chat" data-chat-index="' + index + '" data-chat-message-id="' + escapeHtml(message.id || "") + '" tabindex="-1">' +
           (isTimedOut
             ? '<span class="rblx-shell-chat-timeout-flag" aria-hidden="true"><span class="rblx-shell-chat-timeout-icon">!</span><span class="rblx-shell-chat-timeout-tip">Timed out: ' + escapeHtml(profile.moderationTimeoutReason || "No reason given") + ' | ' + escapeHtml(formatRemainingDuration(new Date(profile.moderationTimeoutUntil).getTime() - Date.now())) + " left</span></span>"
             : "") +
@@ -3036,7 +3049,7 @@
                 leaderboardMarkup +
               "</button>" +
             "</div>" +
-            messageBody + chatActions +
+            messageBody + buildChatReplyContext(message.replyTo, messagesById) + chatActions +
           "</div>" +
         "</article>"
         );
@@ -3062,50 +3075,75 @@
     updateChatMessageRefresh();
   }
 
-  function refreshChatLeaderboardRanks() {
-    if (shellState.chatLeaderboardRanksRequested) return;
-    shellState.chatLeaderboardRanksRequested = true;
+  function collectLeaderboardPlacements(leaderboards) {
+    var labels = { aiTokens: "AI Tokens", points: "RBLX Points", withdrawals: "Top Withdrawals", xp: "Highest Level", tokensTipped: "Most Tokens Tipped", streaks: "Longest Daily Streak", toolsUsed: "Most Tools Used", moneySpent: "Most Money Spent" };
+    var placements = Object.create(null);
+    Object.entries(labels).forEach(function (entry) {
+      var rows = leaderboards[entry[0]];
+      if (!Array.isArray(rows)) return;
+      rows.slice(0, 3).forEach(function (row, index) {
+        var userId = String(row?.id || "");
+        if (!userId || row.anonymous) return;
+        var ranks = placements[userId] ||= {};
+        (ranks[index + 1] ||= []).push(entry[1]);
+      });
+    });
+    return placements;
+  }
+
+  function renderLeaderboardBadges(userId) {
+    var ranks = shellState.chatLeaderboardRanks[String(userId || "")];
+    if (!ranks) return "";
+    var tones = ["", "gold", "silver", "bronze"];
+    return Object.keys(ranks).map(function (rank) {
+      var label = "#" + rank + " on " + ranks[rank].join(", ");
+      return '<span class="rblx-shell-chat-leaderboard-rank is-' + tones[rank] + '" title="' + escapeHtml(label) + '" aria-label="' + escapeHtml(label) + '">#' + rank + '</span>';
+    }).join("");
+  }
+
+  async function refreshChatLeaderboardRanks() {
+    if (shellState.chatLeaderboardRanksRefreshing || document.hidden) return;
+    shellState.chatLeaderboardRanksRefreshing = true;
     var storageKey = "rblxtools_chat_leaderboard_ranks_v1";
     function apply(data) {
-      var next = {};
-      Object.keys((data && data.leaderboards) || {}).forEach(function (boardKey) {
-        var rows = Array.isArray(data.leaderboards[boardKey]) ? data.leaderboards[boardKey] : [];
-        rows.slice(0, 3).forEach(function (row, index) {
-          var userId = String((row && row.id) || "");
-          var rank = index + 1;
-          if (!userId || (next[userId] && next[userId].rank <= rank)) return;
-          next[userId] = { rank: rank, tone: rank === 1 ? "gold" : (rank === 2 ? "silver" : "bronze") };
-        });
-      });
+      if (!data?.leaderboards) return;
+      var next = collectLeaderboardPlacements(data.leaderboards);
+      if (JSON.stringify(next) === JSON.stringify(shellState.chatLeaderboardRanks)) return;
       shellState.chatLeaderboardRanks = next;
       if (shellState.chatList && shellState.chatMessages.length) renderChatMessages(shellState.chatList, shellState.chatMessages);
     }
     try {
-      var saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
-      if (saved && saved.data && Date.now() - Number(saved.savedAt || 0) < 5 * 60 * 1000) apply(saved.data);
+      if (!shellState.chatLeaderboardRanksLoaded) {
+        var saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+        if (saved?.data && Date.now() - Number(saved.savedAt || 0) < 5 * 60 * 1000) apply(saved.data);
+      }
     } catch (_error) {}
-    fetch("/api/leaderboards", { credentials: "include", cache: "force-cache" })
-      .then(function (response) { return response.ok ? response.json() : null; })
-      .then(function (data) {
-        if (!data) return;
-        try { sessionStorage.setItem(storageKey, JSON.stringify({ savedAt: Date.now(), data: data })); } catch (_error) {}
-        apply(data);
-      })
-      .catch(function () {});
+    try {
+      var response = await fetch("/api/leaderboards", { credentials: "include", cache: "no-store", headers: { Accept: "application/json" } });
+      if (!response.ok) return;
+      var data = await response.json();
+      if (!data?.leaderboards) return;
+      shellState.chatLeaderboardRanksLoaded = true;
+      try { sessionStorage.setItem(storageKey, JSON.stringify({ savedAt: Date.now(), data: data })); } catch (_error) {}
+      apply(data);
+    } catch (_error) {} finally {
+      shellState.chatLeaderboardRanksRefreshing = false;
+    }
   }
 
   function renderChatMessagesFallback(target, messages) {
     if (!target) return;
     var safeMessages = Array.isArray(messages) ? messages : [];
+    var messagesById = new Map(safeMessages.filter(function (message) { return message?.id; }).map(function (message) { return [String(message.id), message]; }));
     target.innerHTML = safeMessages.map(function (message) {
       var name = escapeHtml(String((message && (message.displayName || message.username || message.name)) || 'Guest'));
       var textValue = escapeHtml(String((message && message.text) || ''));
       var isPro = String((message && message.plan) || '').toLowerCase() === 'pro';
       var isPlus = String((message && message.plan) || '').toLowerCase() === 'plus' || (!isPro && Boolean(message && message.isPlus));
       var badgeMarkup = isPro ? '<span class="rblx-shell-chat-plus-mark is-pro">&#128736;</span>' : (isPlus ? '<span class="rblx-shell-chat-plus-mark">+</span>' : "");
-      return '<article class="rblx-shell-chat-message">' +
+      return '<article class="rblx-shell-chat-message" data-chat-message-id="' + escapeHtml(message?.id || "") + '" tabindex="-1">' +
         '<div class="rblx-shell-chat-avatar-button"><span class="rblx-shell-chat-avatar"><span class="rblx-shell-chat-avatar-fallback">' + name.charAt(0).toUpperCase() + '</span></span></div>' +
-        '<div><div class="rblx-shell-chat-name">' + badgeMarkup + '<span class="rblx-shell-chat-name-text' + (isPro ? ' is-pro' : (isPlus ? ' is-plus' : '')) + '">' + name + '</span></div><div class="rblx-shell-chat-text">' + textValue + '</div></div>' +
+        '<div><div class="rblx-shell-chat-name">' + badgeMarkup + '<span class="rblx-shell-chat-name-text' + (isPro ? ' is-pro' : (isPlus ? ' is-plus' : '')) + '">' + name + '</span></div><div class="rblx-shell-chat-text">' + textValue + '</div>' + buildChatReplyContext(message?.replyTo, messagesById) + '</div>' +
       '</article>';
     }).join('');
   }
@@ -4906,6 +4944,7 @@
     var cachedMessages = getCachedChatMessages();
     renderChatMessages(list, cachedMessages.length ? cachedMessages : starterMessages, { forceBottom: true });
     refreshChatLeaderboardRanks();
+    window.setInterval(refreshChatLeaderboardRanks, 120000);
     initChatSyncPolling();
 
     if (shellState.chatSpecials) {
@@ -4933,6 +4972,17 @@
       }
 
       var target = event.target;
+      var replyLink = target.closest?.("[data-chat-reply-jump]");
+      if (replyLink) {
+        var original = Array.from(shellState.chatList.querySelectorAll("[data-chat-message-id]")).find(function (row) {
+          return row.dataset.chatMessageId === replyLink.dataset.chatReplyJump;
+        });
+        if (original) {
+          shellState.chatList.scrollTop += original.getBoundingClientRect().top - shellState.chatList.getBoundingClientRect().top;
+          original.focus({ preventScroll: true });
+        }
+        return;
+      }
       var actionButton = target && target.closest ? target.closest("[data-chat-action]") : null;
       if (actionButton && actionButton.getAttribute("data-chat-action") === "heart") {
         if (!shellState.currentUser || !shellState.currentUser.loggedIn) return void openAuthModal({ mode: "login", message: "Log in or sign up to react in live chat." });

@@ -9945,6 +9945,8 @@ app.get("/api/community-members/:userId", async (req, res) => {
 
 let leaderboardCache = null;
 let leaderboardCacheExpiresAt = 0;
+let leaderboardRefresh = null;
+let stripeSpendRefresh = null;
 let stripeSpendCache = null;
 let stripeSpendCacheExpiresAt = 0;
 
@@ -9992,131 +9994,164 @@ async function getHistoricalStripeSpend() {
   return stripeSpendCache;
 }
 
-app.get("/api/leaderboards", async (_req, res) => {
-  try {
-    res.setHeader("Cache-Control", "no-store, private, max-age=0");
-    if (leaderboardCache && Date.now() < leaderboardCacheExpiresAt) return res.json(leaderboardCache);
-    // Only public-facing columns are read here. A leaderboard must never expose
-    // email addresses, plan data, billing details, or any account identifiers.
-    // Member-account schemas have evolved between deployments. Fetch server-side
-    // and project only the safe fields below so a missing optional column can
-    // never make the whole public leaderboard blank.
-    const [tokenRows, pointRows, accountRows, transactionRows, toolTransactionRows, thumbnailHistoryRows, stripeSpend] = await Promise.all([
-      supabaseRequest(buildAuthTablePath("?select=*&order=ai_token_balance.desc&limit=50"), { timeoutMs: 8000 }),
-      supabaseRequest(buildAuthTablePath("?select=*&order=reward_points.desc&limit=50"), { timeoutMs: 8000 }),
-      supabaseRequest(buildAuthTablePath("?select=*&limit=1000"), { timeoutMs: 12000 }).catch(() => []),
-      supabaseRequest(buildTablePath(ACCOUNT_TRANSACTIONS_TABLE, "?category=eq.purchases&unit=eq.usd_cents&status=eq.confirmed&select=user_id,amount_delta&limit=10000"), { timeoutMs: 12000 }).catch(() => []),
-      // Historical AI actions predate the rewards ledger on some deployments.
-      // Their token debit is a durable, member-owned record and makes those
-      // real uses visible on the new leaderboard.
-      supabaseRequest(buildTablePath(ACCOUNT_TRANSACTIONS_TABLE, "?category=eq.ai_tokens&unit=eq.tokens&amount_delta=lt.0&status=eq.accepted&select=user_id,source_id&limit=10000"), { timeoutMs: 12000 }).catch(() => []),
-      supabaseRequest(buildTablePath(AI_THUMBNAIL_HISTORY_TABLE, "?select=user_id,id&limit=10000"), { timeoutMs: 12000 }).catch(() => []),
-      getHistoricalStripeSpend(),
-    ]);
-    let users = Array.from(new Map([...(Array.isArray(tokenRows) ? tokenRows : []), ...(Array.isArray(pointRows) ? pointRows : []), ...(Array.isArray(accountRows) ? accountRows : [])].map((user) => [String(user.id || ""), user])).values()).filter((user) => user && user.id);
-    const xpSummaries = new Map(rewardsEngine.getTopMemberSummaries(500).map((summary) => [summary.userId, summary]));
-    const existingIds = new Set(users.map((user) => String(user.id)));
-    const missingXpIds = Array.from(xpSummaries.keys()).filter((userId) => !existingIds.has(userId));
-    if (missingXpIds.length) {
-      const xpRows = await supabaseRequest(buildAuthTablePath(`?id=in.(${missingXpIds.join(",")})&select=*`), { timeoutMs: 8000 });
-      users = users.concat(Array.isArray(xpRows) ? xpRows : []);
-    }
-    const profileNames = readCommunityProfiles();
-    const communityState = readAIUGCCommunityState();
-    const creatorNames = {};
-    getPublicAIUGCItems().forEach((item) => {
-      const id = String(item?.creatorId || "");
-      const name = cleanText(item?.creatorName || "", 80);
-      if (id && name && !creatorNames[id]) creatorNames[id] = name;
-    });
-    readCommunityPosts().forEach((post) => {
-      const id = String(post?.authorId || "");
-      const name = cleanText(post?.authorName || "", 80);
-      if (id && name && !creatorNames[id]) creatorNames[id] = name;
-    });
-    const publicMember = (user) => {
-      const profile = profileNames[String(user.id)] || {};
-      const metadata = user?.user_metadata || user?.raw_user_meta_data || user?.metadata || {};
-      const identityName = cleanText(user?.display_name || user?.displayName || user?.username || user?.name || user?.full_name || user?.fullName || metadata?.display_name || metadata?.displayName || metadata?.username || metadata?.full_name || metadata?.fullName || metadata?.name || profile?.displayName || creatorNames[String(user.id)] || String(user?.email || "").split("@")[0] || "Member", 80) || "Member";
-      const overview = xpSummaries.get(String(user.id)) || null;
-      return {
-        id: String(user.id),
-        name: identityName,
-        avatarUrl: getCommunityAvatarUrl(user),
-        aiTokens: getAITokenBalance(user),
-        points: Math.max(0, Number(user.reward_points) || 0),
-        xp: Math.max(0, Number(overview?.lifetimeXp) || 0),
-        level: Math.max(1, Number(overview?.rank?.level) || 1),
-        streak: Math.max(0, Number(overview?.longestStreak) || 0),
-        toolsUsed: Math.max(0, Number(overview?.toolUses) || 0),
-        moneySpentCents: Math.max(0, Number(overview?.moneySpentCents) || 0),
-      };
+async function buildLeaderboards() {
+  // Stripe history can span many pages. Refresh it independently so a cold
+  // cache cannot hold up every leaderboard while the proxy waits for a reply.
+  if (stripeClient && !stripeSpendRefresh && Date.now() >= stripeSpendCacheExpiresAt) {
+    stripeSpendRefresh = getHistoricalStripeSpend().catch(error => {
+      console.warn("Leaderboard Stripe refresh failed:", error.message);
+      stripeSpendCacheExpiresAt = Date.now() + 60 * 1000;
+    }).finally(() => { stripeSpendRefresh = null; });
+  }
+  const stripeSpend = stripeSpendCache;
+  const getAccounts = query => supabaseRequest(buildAuthTablePath(query), { timeoutMs: 5000 }).catch(error => {
+    console.warn("Leaderboard account query failed:", error.message);
+    return null;
+  });
+  const [tokenRows, pointRows, accountRows, transactionRows, toolTransactionRows, thumbnailHistoryRows] = await Promise.all([
+    getAccounts("?select=*&order=ai_token_balance.desc&limit=50"),
+    getAccounts("?select=*&order=reward_points.desc&limit=50"),
+    getAccounts("?select=*&limit=1000"),
+    supabaseRequest(buildTablePath(ACCOUNT_TRANSACTIONS_TABLE, "?category=eq.purchases&unit=eq.usd_cents&status=eq.confirmed&select=user_id,amount_delta&limit=10000"), { timeoutMs: 5000 }).catch(() => []),
+    // Historical AI actions predate the rewards ledger on some deployments.
+    // Their token debit is a durable, member-owned record and makes those
+    // real uses visible on the new leaderboard.
+    supabaseRequest(buildTablePath(ACCOUNT_TRANSACTIONS_TABLE, "?category=eq.ai_tokens&unit=eq.tokens&amount_delta=lt.0&status=eq.accepted&select=user_id,source_id&limit=10000"), { timeoutMs: 5000 }).catch(() => []),
+    supabaseRequest(buildTablePath(AI_THUMBNAIL_HISTORY_TABLE, "?select=user_id,id&limit=10000"), { timeoutMs: 5000 }).catch(() => []),
+  ]);
+  if (![tokenRows, pointRows, accountRows].some(Array.isArray)) throw new Error("Leaderboard account data is unavailable.");
+  let users = Array.from(new Map([...(Array.isArray(tokenRows) ? tokenRows : []), ...(Array.isArray(pointRows) ? pointRows : []), ...(Array.isArray(accountRows) ? accountRows : [])].map((user) => [String(user.id || ""), user])).values()).filter((user) => user && user.id);
+  const xpSummaries = new Map(rewardsEngine.getTopMemberSummaries(500).map((summary) => [summary.userId, summary]));
+  const existingIds = new Set(users.map((user) => String(user.id)));
+  const missingXpIds = Array.from(xpSummaries.keys()).filter((userId) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId) && !existingIds.has(userId));
+  const xpBatches = [];
+  for (let offset = 0; offset < missingXpIds.length; offset += 50) {
+    xpBatches.push(getAccounts("?id=in.(" + missingXpIds.slice(offset, offset + 50).join(",") + ")&select=*"));
+  }
+  if (xpBatches.length) users = users.concat((await Promise.all(xpBatches)).flatMap(rows => rows || []));
+  const profileNames = readCommunityProfiles();
+  const communityState = readAIUGCCommunityState();
+  const creatorNames = {};
+  getPublicAIUGCItems().forEach((item) => {
+    const id = String(item?.creatorId || "");
+    const name = cleanText(item?.creatorName || "", 80);
+    if (id && name && !creatorNames[id]) creatorNames[id] = name;
+  });
+  readCommunityPosts().forEach((post) => {
+    const id = String(post?.authorId || "");
+    const name = cleanText(post?.authorName || "", 80);
+    if (id && name && !creatorNames[id]) creatorNames[id] = name;
+  });
+  const publicMember = (user) => {
+    const profile = profileNames[String(user.id)] || {};
+    const metadata = user?.user_metadata || user?.raw_user_meta_data || user?.metadata || {};
+    const identityName = cleanText(user?.display_name || user?.displayName || user?.username || user?.name || user?.full_name || user?.fullName || metadata?.display_name || metadata?.displayName || metadata?.username || metadata?.full_name || metadata?.fullName || metadata?.name || profile?.displayName || creatorNames[String(user.id)] || String(user?.email || "").split("@")[0] || "Member", 80) || "Member";
+    const overview = xpSummaries.get(String(user.id)) || null;
+    return {
+      id: String(user.id),
+      name: identityName,
+      avatarUrl: getCommunityAvatarUrl(user, profileNames),
+      aiTokens: getAITokenBalance(user),
+      points: Math.max(0, Number(user.reward_points) || 0),
+      xp: Math.max(0, Number(overview?.lifetimeXp) || 0),
+      level: Math.max(1, Number(overview?.rank?.level) || 1),
+      streak: Math.max(0, Number(overview?.longestStreak) || 0),
+      toolsUsed: Math.max(0, Number(overview?.toolUses) || 0),
+      moneySpentCents: Math.max(0, Number(overview?.moneySpentCents) || 0),
     };
-    const stripeSpendByUserId = { ...(stripeSpend?.byUserId || {}) };
-    const customerToUserId = new Map(users.map((user) => [String(user?.stripe_customer_id || "").trim(), String(user?.id || "")]).filter(([customerId, userId]) => customerId && userId));
-    const emailToUserId = new Map(users.map((user) => [String(user?.email || "").trim().toLowerCase(), String(user?.id || "")]).filter(([email, userId]) => email && userId));
-    (stripeSpend?.sessionRows || []).forEach((session) => {
-      if (session.userId) return;
-      const userId = customerToUserId.get(session.customerId) || emailToUserId.get(session.customerEmail);
-      if (userId) stripeSpendByUserId[userId] = (stripeSpendByUserId[userId] || 0) + Math.max(0, Number(session.amount || 0));
+  };
+  const stripeSpendByUserId = { ...(stripeSpend?.byUserId || {}) };
+  const customerToUserId = new Map(users.map((user) => [String(user?.stripe_customer_id || "").trim(), String(user?.id || "")]).filter(([customerId, userId]) => customerId && userId));
+  const emailToUserId = new Map(users.map((user) => [String(user?.email || "").trim().toLowerCase(), String(user?.id || "")]).filter(([email, userId]) => email && userId));
+  (stripeSpend?.sessionRows || []).forEach((session) => {
+    if (session.userId) return;
+    const userId = customerToUserId.get(session.customerId) || emailToUserId.get(session.customerEmail);
+    if (userId) stripeSpendByUserId[userId] = (stripeSpendByUserId[userId] || 0) + Math.max(0, Number(session.amount || 0));
+  });
+  (stripeSpend?.invoiceRows || []).forEach((invoice) => {
+    const userId = customerToUserId.get(String(invoice.customerId || ""));
+    if (userId) stripeSpendByUserId[userId] = (stripeSpendByUserId[userId] || 0) + Math.max(0, Number(invoice.amount || 0));
+  });
+  const accountTransactionSpend = {};
+  (Array.isArray(transactionRows) ? transactionRows : []).forEach((transaction) => {
+    const userId = String(transaction?.user_id || "");
+    if (userId) accountTransactionSpend[userId] = (accountTransactionSpend[userId] || 0) + Math.abs(Number(transaction?.amount_delta || 0));
+  });
+  Object.entries(accountTransactionSpend).forEach(([userId, amount]) => { stripeSpendByUserId[userId] = Math.max(Number(stripeSpendByUserId[userId] || 0), amount); });
+  const toolUsesFromTokenDebits = {};
+  (Array.isArray(toolTransactionRows) ? toolTransactionRows : []).forEach((transaction) => {
+    const userId = String(transaction?.user_id || "");
+    if (userId) toolUsesFromTokenDebits[userId] = (toolUsesFromTokenDebits[userId] || 0) + 1;
+  });
+  const toolUsesFromHistory = {};
+  (Array.isArray(thumbnailHistoryRows) ? thumbnailHistoryRows : []).forEach((entry) => {
+    const userId = String(entry?.user_id || "");
+    if (userId) toolUsesFromHistory[userId] = (toolUsesFromHistory[userId] || 0) + 1;
+  });
+  // AI UGC history is persisted locally on the VPS for completed Meshy jobs.
+  // It covers older generations that may not have a Supabase ledger row.
+  Object.entries(readPersistentAIUGCHistory({ archive: false }).users || {}).forEach(([userId, entries]) => {
+    toolUsesFromHistory[String(userId)] = (toolUsesFromHistory[String(userId)] || 0) + (Array.isArray(entries) ? entries.length : 0);
+  });
+  const members = users.map((user) => {
+    const member = publicMember(user);
+    member.moneySpentCents = Math.max(member.moneySpentCents, Number(stripeSpendByUserId[member.id] || 0));
+    member.toolsUsed = Math.max(member.toolsUsed, Number(toolUsesFromTokenDebits[member.id] || 0), Number(toolUsesFromHistory[member.id] || 0));
+    return member;
+  });
+  const tipTotals = {};
+  Object.values(communityState.posts || {}).forEach((post) => (post?.tips || []).forEach((tip) => {
+    const userId = String(tip?.userId || "");
+    if (userId) tipTotals[userId] = (tipTotals[userId] || 0) + Math.max(0, Number(tip.amount) || 0);
+  }));
+  const withdrawals = {};
+  readReferralProgram().payoutRequests.forEach((request) => {
+    if (!/paid|completed|confirmed/i.test(String(request?.status || ""))) return;
+    const userId = String(request?.userId || "");
+    if (userId) withdrawals[userId] = (withdrawals[userId] || 0) + Math.max(0, Number(request.amountCents || request.requestedCents || request.amount || 0));
+  });
+  const top = (items, key, extra = () => ({})) => items.map((member) => ({ ...member, value: Number(key(member)) || 0, ...extra(member) })).filter((member) => member.value > 0).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, 50);
+  const payload = { ok: true, leaderboards: {
+    aiTokens: top(members, (member) => member.aiTokens),
+    points: top(members, (member) => member.points),
+    withdrawals: top(members, (member) => withdrawals[member.id] || 0),
+    xp: top(members, (member) => member.xp, (member) => ({ level: member.level })),
+    tokensTipped: top(members, (member) => tipTotals[member.id] || 0),
+    streaks: top(members, (member) => member.streak),
+    toolsUsed: top(members, (member) => member.toolsUsed),
+    moneySpent: top(members, (member) => member.moneySpentCents),
+  } };
+  return payload;
+}
+
+function refreshLeaderboards() {
+  if (!leaderboardRefresh) {
+    leaderboardRefresh = buildLeaderboards().then(payload => {
+      leaderboardCache = payload;
+      leaderboardCacheExpiresAt = Date.now() + 2 * 60 * 1000;
+      return payload;
+    }).finally(() => { leaderboardRefresh = null; });
+  }
+  return leaderboardRefresh;
+}
+
+app.get("/api/leaderboards", async (_req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-LiteSpeed-Cache-Control", "no-cache");
+  if (leaderboardCache) {
+    if (Date.now() >= leaderboardCacheExpiresAt) refreshLeaderboards().catch(error => {
+      console.warn("Leaderboard refresh failed:", error.message);
+      if (leaderboardCache) leaderboardCacheExpiresAt = Date.now() + 30 * 1000;
     });
-    (stripeSpend?.invoiceRows || []).forEach((invoice) => {
-      const userId = customerToUserId.get(String(invoice.customerId || ""));
-      if (userId) stripeSpendByUserId[userId] = (stripeSpendByUserId[userId] || 0) + Math.max(0, Number(invoice.amount || 0));
-    });
-    const accountTransactionSpend = {};
-    (Array.isArray(transactionRows) ? transactionRows : []).forEach((transaction) => {
-      const userId = String(transaction?.user_id || "");
-      if (userId) accountTransactionSpend[userId] = (accountTransactionSpend[userId] || 0) + Math.abs(Number(transaction?.amount_delta || 0));
-    });
-    Object.entries(accountTransactionSpend).forEach(([userId, amount]) => { stripeSpendByUserId[userId] = Math.max(Number(stripeSpendByUserId[userId] || 0), amount); });
-    const toolUsesFromTokenDebits = {};
-    (Array.isArray(toolTransactionRows) ? toolTransactionRows : []).forEach((transaction) => {
-      const userId = String(transaction?.user_id || "");
-      if (userId) toolUsesFromTokenDebits[userId] = (toolUsesFromTokenDebits[userId] || 0) + 1;
-    });
-    const toolUsesFromHistory = {};
-    (Array.isArray(thumbnailHistoryRows) ? thumbnailHistoryRows : []).forEach((entry) => {
-      const userId = String(entry?.user_id || "");
-      if (userId) toolUsesFromHistory[userId] = (toolUsesFromHistory[userId] || 0) + 1;
-    });
-    // AI UGC history is persisted locally on the VPS for completed Meshy jobs.
-    // It covers older generations that may not have a Supabase ledger row.
-    Object.entries(readPersistentAIUGCHistory().users || {}).forEach(([userId, entries]) => {
-      toolUsesFromHistory[String(userId)] = (toolUsesFromHistory[String(userId)] || 0) + (Array.isArray(entries) ? entries.length : 0);
-    });
-    const members = users.map((user) => {
-      const member = publicMember(user);
-      member.moneySpentCents = Math.max(member.moneySpentCents, Number(stripeSpendByUserId[member.id] || 0));
-      member.toolsUsed = Math.max(member.toolsUsed, Number(toolUsesFromTokenDebits[member.id] || 0), Number(toolUsesFromHistory[member.id] || 0));
-      return member;
-    });
-    const tipTotals = {};
-    Object.values(communityState.posts || {}).forEach((post) => (post?.tips || []).forEach((tip) => {
-      const userId = String(tip?.userId || "");
-      if (userId) tipTotals[userId] = (tipTotals[userId] || 0) + Math.max(0, Number(tip.amount) || 0);
-    }));
-    const withdrawals = {};
-    readReferralProgram().payoutRequests.forEach((request) => {
-      if (!/paid|completed|confirmed/i.test(String(request?.status || ""))) return;
-      const userId = String(request?.userId || "");
-      if (userId) withdrawals[userId] = (withdrawals[userId] || 0) + Math.max(0, Number(request.amountCents || request.requestedCents || request.amount || 0));
-    });
-    const top = (items, key, extra = () => ({})) => items.map((member) => ({ ...member, value: Number(key(member)) || 0, ...extra(member) })).filter((member) => member.value > 0).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, 50);
-    const payload = { ok: true, leaderboards: {
-      aiTokens: top(members, (member) => member.aiTokens),
-      points: top(members, (member) => member.points),
-      withdrawals: top(members, (member) => withdrawals[member.id] || 0),
-      xp: top(members, (member) => member.xp, (member) => ({ level: member.level })),
-      tokensTipped: top(members, (member) => tipTotals[member.id] || 0),
-      streaks: top(members, (member) => member.streak),
-      toolsUsed: top(members, (member) => member.toolsUsed),
-      moneySpent: top(members, (member) => member.moneySpentCents),
-    } };
-    leaderboardCache = payload;
-    leaderboardCacheExpiresAt = Date.now() + 2 * 60 * 1000;
-    return res.json(payload);
-  } catch (error) { return res.status(500).json({ error: error.message || "Could not load leaderboards." }); }
+    return res.json(leaderboardCache);
+  }
+  try {
+    return res.json(await refreshLeaderboards());
+  } catch (error) {
+    console.warn("Leaderboard unavailable:", error.message);
+    return res.status(503).json({ error: "Leaderboards are temporarily unavailable. Retrying shortly." });
+  }
 });
 
 app.get("/api/members/:userId", async (req, res) => {

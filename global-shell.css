@@ -6394,3 +6394,15 @@ body.rblx-shell-ready .rblx-shell-page .top-grid > .side-stack > .rblx-discord-t
 .rblx-discord-tool-promo p { margin:0 0 16px; color:#c6d5e9; line-height:1.5; }
 .rblx-discord-tool-promo a { display:inline-flex;align-items:center;gap:8px;padding:10px 13px;border:1px solid var(--rblx-theme-accent,#8aa8ff);border-radius:9px;background:color-mix(in srgb,var(--rblx-theme-accent,#7389ff) 20%,transparent);color:#fff;text-decoration:none;font-weight:800; }
 .rblx-discord-tool-promo a:is(:hover,:focus-visible) { background:color-mix(in srgb,var(--rblx-theme-accent,#7389ff) 38%,transparent); }
+
+.rblx-shell-chat-reply-context {
+  display:grid; gap:3px; width:100%; min-width:0; margin:6px 0 2px; padding:5px 8px;
+  border:0; border-inline-start:2px solid var(--rblx-theme-accent,#78a9e4); border-radius:4px;
+  background:color-mix(in srgb,var(--rblx-theme-accent,#78a9e4) 10%,transparent);
+  color:var(--shell-muted,#b8c9df); text-align:start; font:inherit; font-size:11px; line-height:1.35;
+}
+.rblx-shell-chat-reply-context strong { color:var(--rblx-theme-accent-2,#a7cdff); }
+.rblx-shell-chat-reply-context > :is(strong,span) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+button.rblx-shell-chat-reply-context { cursor:pointer; }
+button.rblx-shell-chat-reply-context:hover { background:color-mix(in srgb,var(--rblx-theme-accent,#78a9e4) 20%,transparent); }
+.rblx-shell-chat-reply-context:focus-visible,.rblx-shell-chat-message[data-chat-message-id]:focus { outline:2px solid var(--rblx-theme-accent-2,#a7cdff); outline-offset:-2px; }
