@@ -2122,7 +2122,7 @@
         if (!badge) {
           badge = document.createElement("span");
           badge.className = node.matches(".comment") ? "comment-member-tag" : node.matches(".member-profile-comment") ? "member-comment-tag" : "rblx-shell-chat-plus-mark";
-          name.before(badge);
+          name.after(badge);
         }
         badge.classList.toggle("is-pro", isPro);
         badge.title = isPro ? "Pro member" : "Plus member";
@@ -2308,7 +2308,8 @@
     "/template-downloader": "Clothing", "/template-background-changer": "Background Changer",
     "/ugc-downloader": "UGC", "/media-downloader": "Media", "/audio-downloader": "Audio",
     "/robux-calculator": "Robux Calculator", "/animation-spoofer": "Animations",
-    "/ugc-ai": "AI UGC Studio", "/ai-media": "AI Thumbnail Studio", "/ai-clothing-studio": "AI Clothing Studio"
+    "/ugc-ai": "AI UGC Studio", "/ai-media": "AI Media", "/ai-clothing-studio": "AI Clothing Studio",
+    "/game-launcher": "Game Joiner"
   };
 
   function canonicalBookmarkPath(value) {
@@ -3004,7 +3005,6 @@
         ? '<img class="rblx-shell-chat-avatar-image"' + chatIdentityStyle + ' src="' + escapeHtml(profile.avatarUrl) + '" alt="" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\';" />' +
           '<span class="rblx-shell-chat-avatar-fallback" style="display:none;">' + escapeHtml(profile.avatarText) + "</span>"
         : '<span class="rblx-shell-chat-avatar-fallback">' + escapeHtml(profile.avatarText) + "</span>";
-      var badgeMarkup = "";
       var leaderboardRank = profile.chatCosmeticsDisabled ? null : (shellState.chatLeaderboardRanks[String(profile.userId || "")] || null);
       var leaderboardMarkup = leaderboardRank
         ? '<span class="rblx-shell-chat-leaderboard-rank is-' + leaderboardRank.tone + '" title="Leaderboard rank">#' + leaderboardRank.rank + '</span>'
@@ -3031,10 +3031,9 @@
           '<div>' +
             '<div class="rblx-shell-chat-name">' +
               '<button class="rblx-shell-chat-name-button"' + chatIdentityStyle + ' type="button" data-chat-action="profile" data-chat-index="' + index + '">' +
-                badgeMarkup +
-                leaderboardMarkup +
-                (isPro ? '<span class="rblx-shell-chat-plus-mark is-pro">&#128736;</span>' : (isPlus ? '<span class="rblx-shell-chat-plus-mark">+</span>' : "")) +
                 '<span' + nameClass + chatIdentityStyle + '>' + escapeHtml(profile.displayName) + "</span>" +
+                (isPro ? '<span class="rblx-shell-chat-plus-mark is-pro">&#128736;</span>' : (isPlus ? '<span class="rblx-shell-chat-plus-mark">+</span>' : "")) +
+                leaderboardMarkup +
               "</button>" +
             "</div>" +
             messageBody + chatActions +
@@ -3775,7 +3774,7 @@
       return /^(?:anonymous-[a-f0-9]{24}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(id) ? id : "";
     }
     function addMenu(target, id) {
-      if (!shellState.isAdmin || !id || !target?.parentElement || target.dataset.adminMemberAttached) return;
+      if (!shellState.isAdmin || !id || id === shellState.currentUser?.userId || id === getCachedAuthUser()?.publicAlias || !target?.parentElement || target.dataset.adminMemberAttached) return;
       target.dataset.adminMemberAttached = "true";
       var button = document.createElement("button");
       button.type = "button";
@@ -3783,7 +3782,7 @@
       button.dataset.adminMemberTarget = id;
       button.title = "Manage member";
       button.setAttribute("aria-label", "Manage member");
-      button.textContent = "⋯";
+      button.textContent = "⋮";
       target.insertAdjacentElement("afterend", button);
     }
     function scan() {
@@ -3798,9 +3797,17 @@
           node.setAttribute("aria-disabled", "true");
           node.dataset.anonymousProfile = "true";
         }
-        var target = node.matches(".leaderboard-row") ? node.querySelector(".leaderboard-name") : node;
-        if (target && (!target.textContent.trim() || /avatar/i.test(target.className || ""))) return;
-        if (target && !target.closest(".rblx-shell-chat-message")) addMenu(target, id);
+      });
+
+      // Keep creator cards, asset details and leaderboards free of member controls.
+      var commentRows = ".ai-assets-comment,.ai-community-comment,.community-comment,.member-profile-comment,.comment[data-live-author]";
+      document.querySelectorAll(commentRows).forEach(function (row) {
+        var target = row.querySelector(".ai-assets-comment-head > strong,.ai-community-comment-user,.community-comment-author .rblx-shell-chat-name-button,.comment-author-name,.member-comment-copy > a");
+        if (!target || target.closest(commentRows) !== row) return;
+        var name = target.querySelector(".rblx-shell-chat-name-text,[data-live-author-name]");
+        var badge = name && target.querySelector(".rblx-shell-chat-plus-mark,.member-comment-tag");
+        if (badge && name.nextElementSibling !== badge) name.after(badge);
+        addMenu(target, identifier(row) || identifier(target));
       });
       document.querySelectorAll(".rblx-shell-chat-message[data-live-author]").forEach(function (row) {
         var id = identifier(row);
@@ -3849,7 +3856,6 @@
       copy.onclick = async function () { try { await navigator.clipboard.writeText(member.id); status.textContent = "User ID copied."; } catch (_error) { status.textContent = "Could not copy the ID. Select it above."; } };
       var timeout = dialog.querySelector("[data-admin-timeout]"), ban = dialog.querySelector("[data-admin-ban]");
       timeout.disabled = ban.disabled = Boolean(member.isAdmin);
-      if (member.isAdmin) status.textContent = "Administrator accounts are protected.";
       async function act(button, endpoint, values) {
         var reason = dialog.querySelector("[data-admin-reason]").value.trim();
         if (!reason) { status.textContent = "A written moderation reason is required."; return; }
@@ -6828,27 +6834,20 @@
       { name: "Robux Calculator", desc: "Fast conversion math for Robux and pricing plans.", href: "./robux-calculator", plus: false, icon: "calc", tag: "Value Tool", tone: "linear-gradient(180deg,#3e5b35,#27391f)" },
       { name: "Media", desc: "Access supported media assets quickly.", href: "./media-downloader", plus: false, icon: "media", tag: "Media Tool", tone: "linear-gradient(180deg,#5a3b61,#32213a)" },
       { name: "Audio", desc: "Fetch audio asset files from supported IDs.", href: "./audio-downloader", plus: false, icon: "audio", tag: "Audio Tool", tone: "linear-gradient(180deg,#6a3e3a,#3f2523)" },
-      { name: "Animations", desc: "Premium animation utility for advanced workflows.", href: "./animation-spoofer", plus: true, icon: "rig", tag: "Plus Tool", tone: "linear-gradient(180deg,#3a456f,#212846)" }
+      { name: "Animations", desc: "Premium animation utility for advanced workflows.", href: "./animation-spoofer", plus: true, icon: "rig", tag: "Plus Tool", tone: "linear-gradient(180deg,#3a456f,#212846)" },
+      { name: "AI UGC", desc: "Create 3D Roblox assets from text or images.", href: "./ugc-ai", icon: "hat", tag: "AI Studio", tone: "linear-gradient(180deg,#354b80,#252743)" },
+      { name: "AI Media", desc: "Create Roblox thumbnails from a prompt or reference images.", href: "./ai-media", icon: "media", tag: "AI Studio", tone: "linear-gradient(180deg,#514684,#2e2549)" },
+      { name: "Game Joiner", desc: "Join a Roblox experience using its place ID.", href: "./game-launcher", icon: "spark", tag: "Game Tool", tone: "linear-gradient(180deg,#2e5761,#182d46)" }
     ];
+    if (shellState.isAdmin) toolsData.push({ name: "AI Clothing Studio", desc: "Generate Roblox clothing templates.", href: "./ai-clothing-studio", icon: "texture", tag: "AI Studio", tone: "linear-gradient(180deg,#574171,#2d2346)" });
     var manualOffset = 0;
     var offsetKey = "rblx-other-tools-offset";
-    function toolIsCurrent(index) {
-      var path = toolsData[index].href.slice(2);
-      var aliases = { clothing: "template-downloader", "background-changer": "template-background-changer", ugc: "ugc-downloader", media: "media-downloader", audio: "audio-downloader", animations: "animation-spoofer" };
-      return path === (aliases[currentPath] || currentPath);
-    }
-    function nextAvailable(index, direction) {
-      var next = ((index % toolsData.length) + toolsData.length) % toolsData.length;
-      return toolIsCurrent(next) ? (next + direction + toolsData.length) % toolsData.length : next;
-    }
     function updateShowcase(initial) {
       if (!showcaseViewport.isConnected) { window.clearInterval(timer); return; }
       try { manualOffset = Number(sessionStorage.getItem(offsetKey)) || 0; } catch (_error) {}
       var elapsed = Date.now();
       var slot = Math.floor(elapsed / SHOWCASE_INTERVAL_MS) % toolsData.length;
       var index = ((slot + manualOffset) % toolsData.length + toolsData.length) % toolsData.length;
-      // When the shared slot is this page, use a slide other than either neighbor.
-      if (toolIsCurrent(index)) index = (index + 2) % toolsData.length;
       showcaseProgress.style.transform = "scaleX(" + (elapsed % SHOWCASE_INTERVAL_MS) / SHOWCASE_INTERVAL_MS + ")";
       if (initial || index !== activeToolIndex) {
         activeToolIndex = index;
@@ -6869,7 +6868,7 @@
     }
 
     function goToTool(direction) {
-      var index = nextAvailable(activeToolIndex + direction, direction);
+      var index = (activeToolIndex + direction + toolsData.length) % toolsData.length;
       var slot = Math.floor(Date.now() / SHOWCASE_INTERVAL_MS) % toolsData.length;
       manualOffset = index - slot;
       try { sessionStorage.setItem(offsetKey, String(manualOffset)); } catch (_error) {}

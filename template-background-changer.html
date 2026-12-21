@@ -923,18 +923,10 @@
       </div>
 
       <div class="side-stack">
-        <article class="card promo-card">
-          <div class="badge">How To Use</div>
-          <h2><span>Video</span><span>Tutorial</span></h2>
-          <div class="video-box tutorial-video-box">
-            <video id="backgroundChangerTutorialVideo" class="tutorial-video" preload="metadata" playsinline controls>
-              <source src="./assets/tutorial-videos/Background%20Changer%20How%20To.mp4" type="video/mp4" />
-            </video>
-            <button id="backgroundChangerTutorialCover" class="tutorial-video-cover" type="button" aria-label="Play background changer tutorial video">
-              <span class="tutorial-video-cover__icon">&#9654;</span>
-              <span class="tutorial-video-cover__text">Click to watch tutorial</span>
-            </button>
-          </div>
+        <article class="card promo-card rblx-discord-tool-promo">
+          <h2>RBLXTools Discord Bot</h2>
+          <p>Bring RBLXTools to your Discord server. Check out the bot and see which license fits your server.</p>
+          <a href="/discord-bot">Explore the Discord bot <span aria-hidden="true">→</span></a>
         </article>
 
         <section class="card plus-card">
@@ -946,7 +938,7 @@
 
     <section class="showcase-card">
       <div class="showcase-header">
-        <h3 class="showcase-title">Other Tools</h3>
+        <h3 class="showcase-title">Explore Tools</h3>
       </div>
       <div class="slide-viewport" id="showcaseViewport">
         <div class="showcase-layout slide-panel" id="showcasePanel">
@@ -1629,27 +1621,6 @@
           copyPageLink(copyButton);
         });
       }
-    })();
-  </script>
-  <script>
-    (function () {
-      var video = document.getElementById("backgroundChangerTutorialVideo");
-      var cover = document.getElementById("backgroundChangerTutorialCover");
-      if (!video || !cover) return;
-
-      function hideCover() { cover.classList.add("hidden"); }
-      function showCover() { cover.classList.remove("hidden"); }
-
-      cover.addEventListener("click", function () {
-        hideCover();
-        var playPromise = video.play();
-        if (playPromise && typeof playPromise.catch === "function") {
-          playPromise.catch(function () { showCover(); });
-        }
-      });
-
-      video.addEventListener("play", hideCover);
-      video.addEventListener("ended", showCover);
     })();
   </script>
 <script src="./tool-report.js?v=20260910-guest-reports"></script>
