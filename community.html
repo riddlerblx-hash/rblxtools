@@ -12,7 +12,7 @@
         if (token) { headers.Authorization = 'Bearer ' + token; headers['X-RBLXTools-Session'] = token; }
       } catch (_) {}
       if (/^#post-/.test(location.hash) || (!/^#asset-/.test(location.hash) && tab && !['assets','game-assets'].includes(tab))) return;
-      window.rblxInitialAssets = fetch('/api/ugc/community', {credentials:'include',cache:'no-store',headers:headers})
+      window.rblxInitialAssets = fetch('/api/ugc/community', {credentials:'include',cache:'no-store',headers:headers,signal:window.AbortSignal?.timeout?.(12000)})
         .then(function(response){return response.ok ? response.json() : null;}).catch(function(){return null;});
     }());
   </script>
@@ -737,6 +737,6 @@
     </section>
   </main>
 
-  <script src="./ai-assets-community.js?v=community-reactions-3"></script>
+  <script src="./ai-assets-community.js?v=community-versions-1"></script>
 </body>
 </html>

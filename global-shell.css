@@ -6406,3 +6406,12 @@ body.rblx-shell-ready .rblx-shell-page .top-grid > .side-stack > .rblx-discord-t
 button.rblx-shell-chat-reply-context { cursor:pointer; }
 button.rblx-shell-chat-reply-context:hover { background:color-mix(in srgb,var(--rblx-theme-accent,#78a9e4) 20%,transparent); }
 .rblx-shell-chat-reply-context:focus-visible,.rblx-shell-chat-message[data-chat-message-id]:focus { outline:2px solid var(--rblx-theme-accent-2,#a7cdff); outline-offset:-2px; }
+
+/* Keep the name, membership badge, and ranks on the same spacing scale. */
+.rblx-shell-chat-name-button { column-gap:5px; }
+.rblx-shell-chat-name-button > :is(.rblx-shell-chat-plus-mark,.rblx-shell-chat-leaderboard-rank) { flex:none; margin:0; }
+.member-comment-copy > a { display:inline-flex; align-items:center; gap:5px; }
+.ai-community-strip.is-bug-reports { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); overflow:visible; }
+.ai-community-strip.is-bug-reports .ai-community-card { min-width:0; max-width:none; width:auto; }
+.ai-community-strip.is-bug-reports .ai-community-topic { overflow-wrap:anywhere; }
+.ai-asset-version-tag { position:absolute; z-index:4; inset-inline-start:8px; bottom:34px; padding:4px 8px; border-radius:7px; background:#101d2beb; color:#e6f1ff; font:800 10px/1.2 system-ui; pointer-events:none; }

@@ -27,7 +27,7 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
       referralFirstPurchase: 500,
       streak30: 300,
     },
-    limits: { eligibleToolUsesPerDay: 25, aiGenerationsPerDay: 25 },
+    limits: { eligibleToolUsesPerDay: 100, aiGenerationsPerDay: 0 },
     ranks: [
       { key: "builder", level: 1, name: "Builder", requiredXp: 0, cashbackPercent: 0, tone: "basic" },
       { key: "creator", level: 2, name: "Creator", requiredXp: 10000, cashbackPercent: 2, tone: "blue" },
@@ -71,7 +71,13 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
         ...defaults,
         ...savedConfig,
         xp: { ...defaults.xp, ...(savedConfig.xp || {}), purchasePerDollar: defaults.xp.purchasePerDollar },
-        limits: { ...defaults.limits, ...(savedConfig.limits || {}) },
+        // Apply the current XP limits to existing rewards state. Zero means unlimited.
+        limits: {
+          ...defaults.limits,
+          ...(savedConfig.limits || {}),
+          eligibleToolUsesPerDay: defaults.limits.eligibleToolUsesPerDay,
+          aiGenerationsPerDay: defaults.limits.aiGenerationsPerDay,
+        },
         // Rank labels are product copy, so do not preserve obsolete labels from
         // an older runtime state after a deployment changes the rank track.
         ranks: defaults.ranks,
@@ -214,11 +220,14 @@ function createRewardsEngine({ readJsonFile, writeJsonFile, statePath, randomUUI
   function recordActivity({ userId, sourceKey, action, title, amount, note = "", metadata = {}, limitKey = "", xpMultiplier = 1 }) {
     const state = getState();
     const config = state.config;
-    const day = utcDay();
-    if (limitKey) {
-      const limit = Math.max(0, Number(config.limits?.[limitKey]) || 0);
-      const used = eventCount(state, userId, action, (entry) => entry.createdAt.slice(0, 10) === day);
-      if (limit && used >= limit) return { awarded: false, limited: true, overview: buildOverviewFromState(state, userId) };
+    const limit = limitKey ? Math.max(0, Number(config.limits?.[limitKey]) || 0) : 0;
+    if (limit > 0) {
+      const day = utcDay();
+      const used = eventCount(state, userId, action, (entry) => {
+        const createdAt = new Date(entry.createdAt);
+        return Number.isFinite(createdAt.getTime()) && utcDay(createdAt) === day;
+      });
+      if (used >= limit) return { awarded: false, limited: true, overview: buildOverviewFromState(state, userId) };
     }
     const baseXp = Math.max(0, Number(amount) || 0);
     const multiplier = xpMultiplier === 2 ? 2 : xpMultiplier === 1.5 ? 1.5 : 1;

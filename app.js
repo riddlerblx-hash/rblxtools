@@ -9,6 +9,7 @@ const {
   randomUUID,
   randomBytes,
   createHmac,
+  createHash,
   timingSafeEqual,
   scryptSync,
 } = require("crypto");
@@ -1057,6 +1058,7 @@ function savePersistentAIUGCHistory(userId, item) {
   if (existing) {
     item.createdAt = existing.createdAt || item.createdAt;
     item.hiddenThrough = existing.hiddenThrough;
+    item.generationFingerprint ||= existing.generationFingerprint;
     if (existing.batchId) {
       item.batchId = existing.batchId;
       item.batchIndex = existing.batchIndex;
@@ -1219,6 +1221,7 @@ function getUGCTaskPath(taskType) {
 function persistPendingAIUGCGeneration(user, settings) {
   savePersistentAIUGCHistory(user.id, {
     id: settings.taskId,
+    generationFingerprint: settings.generationFingerprint || undefined,
     ...(settings.batchId ? { batchId: settings.batchId, batchIndex: settings.batchIndex, textureResolution: settings.textureResolution } : {}),
     title: cleanText(settings.prompt || (settings.inputMode === "image" ? "Image-to-model asset" : "Untitled UGC"), 90),
     description: "",
@@ -1317,6 +1320,8 @@ function normalizeAIUGCCommunityAsset(userId, item) {
     id: taskId,
     ...(item.batchId ? { batchId: item.batchId, batchIndex: item.batchIndex } : {}),
     title: cleanText(item.title || "Untitled UGC", 90),
+    description: cleanText(item.description, 500),
+    generationFingerprint: item.generationFingerprint || undefined,
     assetType: item.assetType === "game" ? "game" : "ugc",
     inputMode: item.inputMode === "image" ? "image" : "text",
     taskType: item.taskType === "multi" ? "multi" : item.taskType === "image" ? "image" : "text",
@@ -1361,6 +1366,29 @@ function archiveAIUGCCommunityAssets(userId, items) {
 
 // Reuse only public asset metadata. Check both atomic files on every lookup
 // so edits and moderation invalidate the index across PM2 processes.
+function indexCommunityAssetVersions(items) {
+  const groups = new Map();
+  const versions = new Map();
+  for (const item of items) {
+    if (!item.creatorId || item.batchId || item.forSale) continue;
+    const title = cleanText(item.title, 90).toLowerCase();
+    const description = cleanText(item.description, 500).toLowerCase();
+    const match = item.generationFingerprint
+      ? ["input", item.generationFingerprint]
+      : (title && description ? ["details", title, description] : null);
+    if (!match) continue;
+    const key = JSON.stringify([item.creatorId, item.assetType, item.taskType || item.inputMode, ...match]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // The index already orders the gallery newest first.
+    for (const item of group) versions.set(String(item.id), String(group[0].id));
+  }
+  return versions;
+}
+
 let publicAssetIndex;
 function getPublicAssetIndex(communityState) {
   const stamp = [AI_UGC_HISTORY_PATH, AI_UGC_COMMUNITY_PATH].map((file) => {
@@ -1379,7 +1407,7 @@ function getPublicAssetIndex(communityState) {
   }, {}))
     .filter((item) => item.public === true)
     .sort((left, right) => Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0));
-  publicAssetIndex = { stamp, items, byId: new Map(items.map((item) => [String(item.id), item])) };
+  publicAssetIndex = { stamp, items, byId: new Map(items.map((item) => [String(item.id), item])), versions: indexCommunityAssetVersions(items) };
   return publicAssetIndex;
 }
 
@@ -9332,12 +9360,10 @@ app.post("/ai/ugc/preview", async (req, res) => {
     ugcSubmissionLocks.add(user.id);
     const inputMode = String(req.body?.inputMode || "text") === "image" ? "image" : "text";
     const prompt = cleanText(req.body?.prompt, 800);
-    const sourceImageUrls = inputMode === "image"
-      ? [req.body?.imageDataUrl, ...(Array.isArray(req.body?.multiViewImageDataUrls) ? req.body.multiViewImageDataUrls : [])]
-        .filter(Boolean)
-        .slice(0, 4)
-        .map((dataUrl) => storeUGCSourceImage(dataUrl))
+    const sourceImages = inputMode === "image"
+      ? [req.body?.imageDataUrl, ...(Array.isArray(req.body?.multiViewImageDataUrls) ? req.body.multiViewImageDataUrls : [])].filter(Boolean).slice(0, 4)
       : [];
+    const sourceImageUrls = sourceImages.map(dataUrl => storeUGCSourceImage(dataUrl));
     const resolvedSourceImageUrls = await Promise.all(sourceImageUrls);
     const useMultiView = inputMode === "image" && Boolean(req.body?.multiView) && resolvedSourceImageUrls.length > 1;
     if (inputMode === "image" && !resolvedSourceImageUrls.length) return res.status(400).json({ error: "Add a reference image before creating an image-to-model asset." });
@@ -9368,9 +9394,13 @@ app.post("/ai/ugc/preview", async (req, res) => {
     const taskType = useMultiView ? "multi" : inputMode;
     const aiTokens = await debitAITokens(user.id, tokenCost, { sourceType: "ai_ugc_preview", sourceId: taskId, title: "AI UGC Studio generation", note: `${assetType} ${taskType} generation` });
     tokensDebited = true;
-    ugcGenerationCharges.set(taskId, { userId: user.id, assetType, inputMode, taskType, prompt, targetPolycount, withTexture, enablePbr, textureResolution, tokenCost, textureTokenCost: withTexture && inputMode === "text" ? getAITokenGenerationCost(getUGCTextureTokenCost(textureResolution), membership) : 0, expiresAt: Date.now() + UGC_SOURCE_IMAGE_TTL_MS });
+    const fingerprint = createHash("sha256");
+    if (inputMode === "text") fingerprint.update(prompt.toLowerCase());
+    else for (const image of sourceImages.slice(0, useMultiView ? 4 : 1)) fingerprint.update(createHash("sha256").update(String(image)).digest());
+    const generationFingerprint = fingerprint.digest("hex");
+    ugcGenerationCharges.set(taskId, { userId: user.id, assetType, inputMode, taskType, prompt, generationFingerprint, targetPolycount, withTexture, enablePbr, textureResolution, tokenCost, textureTokenCost: withTexture && inputMode === "text" ? getAITokenGenerationCost(getUGCTextureTokenCost(textureResolution), membership) : 0, expiresAt: Date.now() + UGC_SOURCE_IMAGE_TTL_MS });
     if (inputMode !== "text" || !withTexture) {
-      persistPendingAIUGCGeneration(user, { taskId, assetType, inputMode, taskType, prompt, targetPolycount, withTexture });
+      persistPendingAIUGCGeneration(user, { taskId, assetType, inputMode, taskType, prompt, generationFingerprint, targetPolycount, withTexture });
     }
     return res.json({ ok: true, taskId, taskType, assetType, targetPolycount, textureResolution, withTexture, tokenCost, aiTokens, historyLimit: getAIUGCHistoryLimit(membership), isPro });
   } catch (error) {
@@ -9473,7 +9503,7 @@ app.post("/ai/ugc/refine", async (req, res) => {
     const aiTokens = await debitAITokens(user.id, textureTokenCost, { sourceType: "ai_ugc_texture", sourceId: taskId, title: "AI UGC Studio texture pass", note: "Texture refinement" });
     tokensDebited = true;
     ugcGenerationCharges.set(taskId, { ...charge, isRefine: true, enablePbr, textureResolution, expiresAt: Date.now() + UGC_SOURCE_IMAGE_TTL_MS });
-    persistPendingAIUGCGeneration(user, { taskId, assetType: charge.assetType, inputMode: "text", taskType: "text", prompt: charge.prompt, targetPolycount: charge.targetPolycount, withTexture: true });
+    persistPendingAIUGCGeneration(user, { taskId, assetType: charge.assetType, inputMode: "text", taskType: "text", prompt: charge.prompt, generationFingerprint: charge.generationFingerprint, targetPolycount: charge.targetPolycount, withTexture: true });
     return res.json({ ok: true, taskId, aiTokens, tokenCost: textureTokenCost });
   } catch (error) {
     if (user && tokensDebited) await restoreAITokens(user.id, textureTokenCost).catch(() => null);
@@ -9506,6 +9536,7 @@ app.get("/ai/ugc/tasks/:taskId", async (req, res) => {
         const item = {
           ...existing,
           id: taskId,
+          generationFingerprint: existing?.generationFingerprint || charge?.generationFingerprint,
           title: existing?.title || cleanText(charge?.prompt || task.prompt || (taskType === "text" ? "Untitled UGC" : "Image-to-model asset"), 90),
           assetType: existing?.assetType || charge?.assetType || (String(req.query.assetType || "") === "game" ? "game" : "ugc"),
           inputMode: existing?.inputMode || charge?.inputMode || (taskType === "text" ? "text" : "image"),
@@ -9621,6 +9652,7 @@ app.post("/ai/ugc/history", async (req, res) => {
       id: taskId,
       title: cleanText(req.body?.title || charge?.prompt || (taskType === "image" ? "Image-to-model asset" : "Untitled UGC"), 90),
       description: cleanText(req.body?.description || existingItem?.description || "", 500),
+      generationFingerprint: existingItem?.generationFingerprint || charge?.generationFingerprint,
       assetType: charge?.assetType || (String(req.body?.assetType || "ugc") === "game" ? "game" : "ugc"),
       inputMode: charge?.inputMode || (taskType === "text" ? "text" : "image"),
       taskType,
@@ -10282,8 +10314,11 @@ app.get("/api/ugc/community", async (req, res) => {
   const viewer = await getOptionalCommunityUser(req);
   const state = readAIUGCCommunityState();
   const profiles = readCommunityProfiles();
-  const items = getPublicAssetIndex(state).items.map((item) =>
-    buildAIUGCCommunityItem(item, getAIUGCCommunityPost(state, String(item.id)), viewer, profiles));
+  const index = getPublicAssetIndex(state);
+  const items = index.items.map((item) => ({
+    ...buildAIUGCCommunityItem(item, getAIUGCCommunityPost(state, String(item.id)), viewer, profiles),
+    versionGroup: index.versions.get(String(item.id)),
+  }));
   const canManageAll = Boolean(viewer && isAdminUser(viewer));
   res.set("Cache-Control", "private, no-store");
   return res.json({ ok: true, items, viewerId: viewer?.id || null, canManageAll,
