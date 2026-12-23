@@ -1003,6 +1003,7 @@
       font-weight: 800;
     }
 
+    #rbtools-account-overview .acct-status:empty { display: none; }
     #rbtools-account-overview .acct-status.success { color: var(--success); }
     #rbtools-account-overview .acct-status.error { color: var(--danger); }
     #rbtools-account-overview .acct-stack { display: grid; gap: 14px; }
@@ -2291,8 +2292,9 @@
         acctBotDashboardStatus: document.getElementById("acctBotDashboardStatus")
       };
 
-      function setStatus(element, message, tone) {
+      function setStatus(element, message, tone, keepVisible) {
         if (!element) return;
+        if (!keepVisible && window.RBLXToolsToast?.showResult?.(element, message, tone)) return;
         element.textContent = message || "";
         element.className = "acct-status" + (tone ? " " + tone : "");
       }
@@ -2866,7 +2868,7 @@
           if (els.acctDiscordVerified) els.acctDiscordVerified.classList.toggle("hidden", !linked);
           els.acctDiscordUnlinkButton.hidden = !linked;
           if (linked) {
-            setStatus(els.acctDiscordLinkStatus, "Linked to Discord as " + (payload.discordUsername || "Discord member") + ".", "success");
+            setStatus(els.acctDiscordLinkStatus, "Linked to Discord as " + (payload.discordUsername || "Discord member") + ".", "success", true);
           } else {
             setStatus(els.acctDiscordLinkStatus, "Not linked yet. Generate a code, then run /link in Discord.", "");
           }
@@ -2881,7 +2883,7 @@
           var payload = await apiRequest("/discord-tools/link-code", { method: "POST" });
           els.acctDiscordLinkCode.value = payload.code || "";
           els.acctDiscordLinkCodeWrap.hidden = !payload.code;
-          setStatus(els.acctDiscordLinkStatus, "In Discord, run /link code:" + (payload.code || "") + ". This code expires in 10 minutes.", "success");
+          setStatus(els.acctDiscordLinkStatus, "In Discord, run /link code:" + (payload.code || "") + ". This code expires in 10 minutes.", "success", true);
         } catch (error) {
           setStatus(els.acctDiscordLinkStatus, error.message || "Could not create a Discord link code.", "error");
         } finally {
@@ -3170,7 +3172,7 @@
           var payload = await apiRequest("/discord-bot/dashboard/claim-code", { method: "POST" });
           els.acctBotClaimCode.value = payload.code || "";
           els.acctBotClaimCodeWrap.hidden = !payload.code;
-          setStatus(els.acctBotDashboardStatus, "In the server you invited the bot to, run /claim-server code:" + (payload.code || "") + ". This code expires in 10 minutes.", "success");
+          setStatus(els.acctBotDashboardStatus, "In the server you invited the bot to, run /claim-server code:" + (payload.code || "") + ". This code expires in 10 minutes.", "success", true);
         } catch (error) { setStatus(els.acctBotDashboardStatus, error.message || "Could not create a server claim code.", "error"); }
         finally { els.acctBotClaimCodeButton.disabled = false; }
       }
@@ -3685,7 +3687,7 @@
         broadcastProfileUpdate();
         try {
           await syncCommunityProfileAvatar();
-          setStatus(els.acctProfileStatus, "Profile saved. Your community avatar is now shared with everyone.", "success");
+          setStatus(els.acctProfileStatus, "Profile updated.", "success");
         } catch (error) {
           setStatus(els.acctProfileStatus, "Profile saved locally, but the shared community avatar could not sync. Please try saving again.", "error");
         }
@@ -3975,7 +3977,6 @@
           });
 
           setStatus(els.acctChangePasswordStatus, "Password updated successfully.", "success");
-          setStatus(els.acctDangerStatus, "Password updated successfully.", "success");
           setTimeout(function () {
             closeChangePasswordModal();
             resetChangePasswordForm();

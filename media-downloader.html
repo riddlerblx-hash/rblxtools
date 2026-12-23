@@ -970,6 +970,10 @@
     }
 
     function setStatus(message, mode) {
+      if (window.RBLXToolsToast?.showResult?.(statusBox, message, mode)) {
+        scheduleEmbedHeightReport();
+        return;
+      }
       statusBox.className = "rblx-status" + (mode ? " " + mode : "");
       statusBox.textContent = message || "";
       scheduleEmbedHeightReport();

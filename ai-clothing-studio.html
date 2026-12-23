@@ -3042,13 +3042,20 @@
             : "↓ Download Template";
           resetRatingState();
           showGenerationResult();
-          status.textContent = "Clothing generated. The stronger hidden prompt was sent to the AI, the result was resized into Roblox's 585 x 559 format, and the template was pushed onto the 3D Roblox rig preview while download still keeps the original template file.";
+          status.textContent = "";
+          window.RBLXToolsToast?.show("Clothing generated.", "success");
         } catch (error) {
           var errorMessage = error && error.message
             ? error.message
             : "AI clothing generation failed.";
-          status.textContent = errorMessage;
-          showGenerationError(errorMessage);
+          status.textContent = "";
+          if (window.RBLXToolsToast) {
+            generationInFlight = false;
+            closeGenerationOverlay();
+            window.RBLXToolsToast.show(errorMessage, "error");
+          } else {
+            showGenerationError(errorMessage);
+          }
         } finally {
           setGenerationLoading(false);
         }

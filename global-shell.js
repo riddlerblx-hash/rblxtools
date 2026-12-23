@@ -87,13 +87,19 @@
         toast.dataset.rblxShellOverlay = "true";
         document.body.appendChild(toast);
       }
-      var error = type !== "success";
-      toast.classList.toggle("is-error", error);
-      toast.setAttribute("role", error ? "alert" : "status");
+      var tone = type === "success" || type === "info" || type === "warning" ? type : "error";
+      toast.className = "rblx-site-toast is-" + tone + " is-visible";
+      toast.setAttribute("role", tone === "error" ? "alert" : "status");
+      toast.setAttribute("aria-atomic", "true");
       toast.textContent = String(message);
-      toast.classList.add("is-visible");
       clearTimeout(this.timer);
-      this.timer = setTimeout(function () { toast.classList.remove("is-visible"); }, error ? 5000 : 3200);
+      this.timer = setTimeout(function () { toast.classList.remove("is-visible"); }, 5000);
+    },
+    showResult: function (element, message, tone) {
+      if (!message || (tone !== "error" && tone !== "success")) return false;
+      if (element) element.textContent = "";
+      this.show(message, tone);
+      return true;
     }
   };
 
@@ -4183,12 +4189,14 @@
 
   function setSupportStatus(message, tone) {
     if (!shellState.supportStatus) return;
+    if (window.RBLXToolsToast.showResult(shellState.supportStatus, message, tone)) return;
     shellState.supportStatus.textContent = message || "";
     shellState.supportStatus.className = "rblx-shell-support-status" + (tone ? " is-" + tone : "");
   }
 
   function setAuthStatus(message, tone) {
     if (!shellState.authStatus) return;
+    if (window.RBLXToolsToast.showResult(shellState.authStatus, message, tone)) return;
     shellState.authStatus.textContent = message || "";
     shellState.authStatus.className = "rblx-shell-auth-status" + (tone ? " is-" + tone : "");
   }
@@ -4994,7 +5002,7 @@
             cacheChatMessages(payload.history);
             renderChatMessages(shellState.chatList, payload.history);
           }
-        }).catch(function (error) { setChatAlert(error.message || "Could not update that reaction.", "ban"); });
+        }).catch(function (error) { window.RBLXToolsToast.show(error.message || "Could not update that reaction.", "error"); });
         return;
       }
       if (actionButton && actionButton.getAttribute("data-chat-action") === "reply") {
@@ -5044,7 +5052,7 @@
           renderChatMessages(shellState.chatList, nextMessages, { forceBottom: true });
         }
       } catch (error) {
-        setChatAlert(error.message || "Could not send your message.", "ban");
+        window.RBLXToolsToast.show(error.message || "Could not send your message.", "error");
         return;
       }
       shellState.chatReplyTo = null;

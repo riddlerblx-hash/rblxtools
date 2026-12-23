@@ -1074,6 +1074,7 @@
       }
 
       function setStatus(message, type) {
+        if (window.RBLXToolsToast?.showResult?.(statusEl, message, type)) return;
         statusEl.innerHTML = message;
         statusEl.className = "rblx-cleaner-status" + (type ? " " + type : "");
       }

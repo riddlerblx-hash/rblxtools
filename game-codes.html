@@ -443,7 +443,7 @@
         try {
           await request("/api/codes/game-requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ robloxGameUrl: form.robloxGameUrl.value, additionalCodes: form.additionalCodes.value }) });
           modal.remove();
-          alert("Your game request was sent to the RBLXTools staff queue.");
+          window.RBLXToolsToast?.show("Game request sent to staff.", "success");
         } catch (error) {
           (window.RBLXToolsToast ? window.RBLXToolsToast.show(error.message, 'error') : alert(error.message));
           submit.disabled = false;
@@ -471,7 +471,7 @@
         modal.querySelector("form").onsubmit = function (event) {
           event.preventDefault();
           var form = event.currentTarget, file = form.cover.files[0];
-          if (!file || file.size > 5 * 1024 * 1024) return alert("Add a PNG, JPEG, or WebP cover image that is 5 MB or smaller.");
+          if (!file || file.size > 5 * 1024 * 1024) return window.RBLXToolsToast?.show("Add a PNG, JPEG, or WebP cover image that is 5 MB or smaller.", "error");
           var readImage = function (image) { return new Promise(function (resolve, reject) { var reader = new FileReader(); reader.onload = function () { resolve(reader.result); }; reader.onerror = reject; reader.readAsDataURL(image); }); };
           readImage(file).then(async function (coverImageDataUrl) {
             try {
@@ -553,7 +553,7 @@
           }
           modal.remove();
           if (staff) renderGuide(game.slug);
-          else alert(entries.length + " code" + (entries.length === 1 ? " was" : "s were") + " submitted for staff review. RBLX Points are awarded only after each code is approved.");
+          else window.RBLXToolsToast?.show(entries.length + " code" + (entries.length === 1 ? " was" : "s were") + " submitted for staff review. RBLX Points are awarded after approval.", "success");
         } catch (error) { submit.disabled = false; submit.textContent = staff ? "Post codes" : "Send for review"; (window.RBLXToolsToast ? window.RBLXToolsToast.show(error.message, 'error') : alert(error.message)); }
       };
     }
@@ -567,7 +567,7 @@
       modal.querySelector("form").onsubmit = function (event) {
         event.preventDefault();
         var form = event.currentTarget, cover = form.cover.files[0];
-        if (cover && cover.size > 5 * 1024 * 1024) return alert("Cover images must be 5 MB or smaller.");
+        if (cover && cover.size > 5 * 1024 * 1024) return window.RBLXToolsToast?.show("Cover images must be 5 MB or smaller.", "error");
         var readImage = function (image) { return new Promise(function (resolve, reject) { var reader = new FileReader(); reader.onload = function () { resolve(reader.result); }; reader.onerror = reject; reader.readAsDataURL(image); }); };
         Promise.all(cover ? [readImage(cover)] : []).then(async function (uploads) {
           try {
@@ -816,7 +816,7 @@
           reportButton.setAttribute("aria-label", reportButton.title);
           reportButton.disabled = alreadyReported;
           reportButton.onclick = async function () {
-            if (!session.authenticated) return alert(loginHint);
+            if (!session.authenticated) return window.RBLXToolsToast?.show(loginHint, "info");
             var originalLabel = reportButton.textContent;
             reportButton.textContent = "✓";
             reportButton.title = "Expiry report submitted";

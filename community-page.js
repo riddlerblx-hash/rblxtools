@@ -94,12 +94,15 @@
   }
 
   function setPublishStatus(message, tone) {
-    if (message && tone === "error" && window.RBLXToolsToast) window.RBLXToolsToast.show(message, "error");
     var node = document.getElementById("communityPublishStatus");
     if (!node) return;
     if (publishStatusTimer) {
       window.clearTimeout(publishStatusTimer);
       publishStatusTimer = null;
+    }
+    if (window.RBLXToolsToast?.showResult?.(node, message, tone)) {
+      node.hidden = true;
+      return;
     }
     node.hidden = !message;
     node.textContent = message || "";
@@ -113,7 +116,7 @@
       node.hidden = true;
       node.classList.remove("is-visible");
       publishStatusTimer = null;
-    }, tone === "error" ? 4600 : 3300);
+    }, 5000);
   }
 
   function renderEmpty(feed, activeFilter) {

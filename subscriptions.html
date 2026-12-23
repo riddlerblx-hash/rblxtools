@@ -781,19 +781,6 @@
       text-align: center;
     }
 
-    .status {
-      min-height: 18px;
-      margin-top: 10px;
-      color: #c6d0dd;
-      font-size: 10px;
-      line-height: 1.4;
-      font-weight: 800;
-      text-align: center;
-    }
-
-    .status.success { color: #7ef0a8; }
-    .status.pro { color: #ffdca1; }
-
     .coupon-box {
       margin-top: 12px;
       padding: 12px;
@@ -940,11 +927,18 @@
       filter: none;
     }
 
-    .cta.is-owned {
-      background: linear-gradient(180deg, #3dd06d 0%, #169348 100%);
-      box-shadow: 0 14px 24px rgba(31, 185, 85, 0.18);
+    .cta.is-owned:disabled {
+      opacity: 1;
+      cursor: default;
+      background: linear-gradient(180deg, #265fac, #16375f) !important;
+      border: 1px solid #639fff !important;
+      box-shadow: none;
       animation: none;
     }
+
+    #plusUpgradeBtn[hidden] { display: none; }
+    #plusUpgradeBtn:not([hidden]) { display: inline-flex; }
+    .price-sub { text-wrap: balance; }
 
     .cta-link {
       text-decoration: none;
@@ -1215,10 +1209,6 @@
         padding: 9px;
       }
 
-      .plus-card .status {
-        margin-top: 8px;
-      }
-
       .card-inner {
         padding: 16px;
       }
@@ -1449,7 +1439,6 @@
             </div>
 
             <div class="note-box">Best for players and creators who want the main tools without paying anything upfront.</div>
-            <div id="freeStatus" class="status"></div>
           </div>
         </article>
       </div>
@@ -1571,11 +1560,11 @@
 
             <div class="plus-cta-group">
               <button id="plusCheckoutBtn" class="cta" type="button">Subscribe for $1.00/mo</button>
+              <button id="plusUpgradeBtn" class="cta secondary" type="button" hidden>Upgrade to Pro</button>
               <div class="robux-checkout-divider" aria-hidden="true">OR</div>
               <a class="cta secondary cta-link robux-checkout-link" href="https://discord.gg/SXKbEw4zwZ" target="_blank" rel="noopener noreferrer">Pay with Robux</a>
             </div>
             <div class="cta-subcopy">One clean upgrade. Premium tools, faster actions, and a way better overall workflow.</div>
-            <div id="plusStatus" class="status"></div>
           </div>
         </article>
       </div>
@@ -1666,7 +1655,6 @@
               <div class="robux-checkout-divider" aria-hidden="true">OR</div>
               <a class="cta secondary cta-link robux-checkout-link" href="https://discord.gg/SXKbEw4zwZ" target="_blank" rel="noopener noreferrer">Pay with Robux</a>
             </div>
-            <div id="proStatus" class="status pro"></div>
           </div>
         </article>
       </div>
@@ -1751,13 +1739,11 @@
       var LOGIN_REDIRECT_SECONDS = 5;
 
       var plusCheckoutBtn = document.getElementById("plusCheckoutBtn");
-      var plusStatusEl = document.getElementById("plusStatus");
+      var plusUpgradeBtn = document.getElementById("plusUpgradeBtn");
       var plusOwnedPill = document.getElementById("plusOwnedPill");
       var proCheckoutBtn = document.getElementById("proCheckoutBtn");
-      var proStatusEl = document.getElementById("proStatus");
       var proOwnedPill = document.getElementById("proOwnedPill");
       var freeOwnedPill = document.getElementById("freeOwnedPill");
-      var freeStatusEl = document.getElementById("freeStatus");
       var loginLock = document.getElementById("loginLock");
       var loginLockCountdown = document.getElementById("loginLockCountdown");
       var billingButtons = Array.prototype.slice.call(document.querySelectorAll("[data-billing]"));
@@ -1791,10 +1777,12 @@
           return new Intl.NumberFormat("en-US", { style:"currency", currency:String(price && price.currency || "usd").toUpperCase(), minimumFractionDigits:2 }).format((Number(price && price.unitAmount) || 0) / 100);
         }
 
+        function defaultMonthlyPrice(plan) {
+          return { unitAmount: plan === "pro" ? 500 : 100, currency: "usd" };
+        }
+
         function selectedMembershipPrice(plan) {
-          var price = membershipPricing?.[plan]?.[billingInterval];
-          if (!price && billingInterval === "month") price = { unitAmount: plan === "pro" ? 500 : 100, currency: "usd" };
-          return price;
+          return membershipPricing?.[plan]?.[billingInterval] || (billingInterval === "month" ? defaultMonthlyPrice(plan) : null);
         }
 
         function subscribeLabel(plan) {
@@ -1821,7 +1809,17 @@
             else if (price) element.textContent = formatMembershipPrice(price);
           });
           priceSubtitles.forEach(function(element) {
-            element.textContent = billingInterval === "year" ? "Per year" : "Per month";
+            var plan = element.getAttribute("data-membership-price-sub");
+            var annual = membershipPricing?.[plan]?.year;
+            if (billingInterval !== "year" || !annual) {
+              element.textContent = billingInterval === "year" ? "Per year" : "Per month";
+              return;
+            }
+            var monthly = membershipPricing?.[plan]?.month || defaultMonthlyPrice(plan);
+            var effective = formatMembershipPrice({ unitAmount: annual.unitAmount / 12, currency: annual.currency });
+            var comparison = String(monthly.currency).toLowerCase() === String(annual.currency).toLowerCase()
+              ? " vs " + formatMembershipPrice(monthly) + "/mo billed monthly" : "";
+            element.textContent = "Billed yearly · " + effective + "/mo equivalent" + comparison;
           });
           var isAnnualBilling = billingInterval === "year";
           if (plusTokenBenefit) plusTokenBenefit.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">360</span> 500 AI Credits Every Year <small class="annual-credit-bonus">+140 Bonus AI Tokens</small>' : "30 Tokens Every Month";
@@ -1982,12 +1980,6 @@
           updateMobilePlanArrows();
         }
 
-      function setStatus(element, message, tone) {
-        if (!element) return;
-        element.textContent = message || "";
-        element.className = "status" + (tone ? " " + tone : "");
-      }
-
       function getToken() {
         try {
           return window.RBLXToolsAuth?.getSessionToken?.() || localStorage.getItem(TOKEN_KEY) || "";
@@ -2138,28 +2130,16 @@
         }
 
         if (plusCheckoutBtn) {
-          if (isPlus || isPro) {
-            plusCheckoutBtn.classList.add("is-owned");
-            plusCheckoutBtn.disabled = false;
-            setStatus(plusStatusEl, isPro ? "Pro includes every Plus benefit on this account." : "You already own the Plus plan on this account.", "success");
-          } else {
-            plusCheckoutBtn.classList.remove("is-owned");
-            plusCheckoutBtn.disabled = false;
-            setStatus(plusStatusEl, "", "");
-          }
+          plusCheckoutBtn.classList.toggle("is-owned", isPlus || isPro);
+          plusCheckoutBtn.disabled = isPlus || isPro;
         }
 
         if (proCheckoutBtn) {
           proCheckoutBtn.classList.toggle("is-owned", isPro);
-          proCheckoutBtn.disabled = false;
-          setStatus(proStatusEl, isPro ? "You already own the Pro plan on this account." : "", isPro ? "success" : "");
+          proCheckoutBtn.disabled = isPro;
         }
 
-        if (isFree) {
-          setStatus(freeStatusEl, "This account is currently using the Free plan.");
-        } else {
-          setStatus(freeStatusEl, "", "");
-        }
+        if (plusUpgradeBtn) plusUpgradeBtn.hidden = !isPlus;
       }
 
       async function detectPlanState() {
@@ -2174,56 +2154,31 @@
         } catch (_error) { applyPlanState("guest"); }
       }
 
-      async function startCheckout() {
-        var token = await getCheckoutAuthToken();
-
-        if (token === null) {
-          setStatus(plusStatusEl, "You need an account first so Plus can be attached to the right profile.");
-          openLoginRedirectPopup();
-          return;
-        }
-
-        if (plusCheckoutBtn.classList.contains("is-owned")) {
-          setStatus(plusStatusEl, "This account already has an active Plus plan.", "success");
-          return;
-        }
-
-        plusCheckoutBtn.disabled = true;
-        setStatus(plusStatusEl, "Opening secure RBLXTools checkout...", "success");
+      async function startCheckout(plan, button) {
+        if (button.disabled) return;
+        button.disabled = true;
         try {
-          openRblxToolsCheckout("plus", { billing: billingInterval });
-        } catch (error) {
-          plusCheckoutBtn.disabled = false;
-          setStatus(plusStatusEl, error.message || "Could not open Stripe checkout.");
-        }
-      }
-
-      if (plusCheckoutBtn) {
-        plusCheckoutBtn.addEventListener("click", startCheckout);
-      }
-
-      if (proCheckoutBtn) {
-        proCheckoutBtn.addEventListener("click", async function () {
           var token = await getCheckoutAuthToken();
           if (token === null) {
-            setStatus(proStatusEl, "You need an account first so Pro can be attached to the right profile.");
+            window.RBLXToolsToast.show("Sign up or log in to continue to checkout.", "info");
             openLoginRedirectPopup();
+            button.disabled = false;
             return;
           }
-          if (proCheckoutBtn.classList.contains("is-owned")) {
-            setStatus(proStatusEl, "This account already has an active Pro plan.", "success");
-            return;
-          }
-          proCheckoutBtn.disabled = true;
-          setStatus(proStatusEl, "Opening secure RBLXTools checkout...", "success");
-          try {
-            openRblxToolsCheckout("pro", { billing: billingInterval });
-          } catch (error) {
-            proCheckoutBtn.disabled = false;
-            setStatus(proStatusEl, error.message || "Could not open Stripe checkout.");
-          }
-        });
+          openRblxToolsCheckout(plan, { billing: billingInterval });
+        } catch (error) {
+          button.disabled = false;
+          window.RBLXToolsToast.show(error.message || "Could not open checkout.", "error");
+        }
       }
+
+      plusCheckoutBtn?.addEventListener("click", function () { startCheckout("plus", plusCheckoutBtn); });
+      proCheckoutBtn?.addEventListener("click", function () { startCheckout("pro", proCheckoutBtn); });
+      plusUpgradeBtn?.addEventListener("click", function () {
+        if (isMobilePlanViewport()) centerMobilePlan(2, "smooth");
+        proCheckoutBtn?.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+        proCheckoutBtn?.focus({ preventScroll: true });
+      });
 
       planCards.forEach(function (card) {
         card.addEventListener("mousemove", function (event) {

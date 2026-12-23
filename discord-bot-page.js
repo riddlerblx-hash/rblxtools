@@ -72,7 +72,8 @@
           if (!response.ok || !result.url) throw Error(result.error || 'Stripe billing is temporarily unavailable.');
           if (!signal.aborted) window.top.location.assign(result.url);
         } catch (error) {
-          status.textContent = error.message || 'Stripe billing is temporarily unavailable.';
+          var message = error.message || 'Stripe billing is temporarily unavailable.';
+          if (!window.RBLXToolsToast?.showResult?.(status, message, 'error')) status.textContent = message;
           button.disabled = false;
           button.textContent = 'Manage your billing in Stripe';
         }

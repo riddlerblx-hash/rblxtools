@@ -1635,6 +1635,10 @@
       }
 
       function setStatus(message, type) {
+        if (window.RBLXToolsToast?.showResult?.(statusEl, message, type)) {
+          scheduleEmbedHeightReport();
+          return;
+        }
         statusEl.className = type || "";
         statusEl.innerHTML = message;
         scheduleEmbedHeightReport();
@@ -2262,7 +2266,7 @@
         if (ids.length > 1) {
           const plusStatus = await fetchPlusStatus();
           if (!plusStatus.ok) {
-            setStatus('Must be a <span class="plus-word">Plus</span> subscriber to download multiple animations at the same time. <a href="https://www.rblxtools.net/subscriptions" target="_top"><span class="plus-word">Upgrade to Plus</span></a>', "error");
+            setStatus("A Plus or Pro membership is required to download multiple animations.", "error");
             return;
           }
         }

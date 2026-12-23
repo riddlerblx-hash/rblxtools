@@ -186,7 +186,12 @@
       function setTokenBalance(value) { tokenBalance = Math.max(0, Number.parseInt(value, 10) || 0); tokenBalanceEl.textContent = String(tokenBalance); modalTokenBalance.textContent = String(tokenBalance); }
       function getThumbnailGenerationCost() { return isPro ? 9 : 10; }
       function updateThumbnailTokenCost() { var cost=getThumbnailGenerationCost(); if(isPro){thumbnailTokenCost.innerHTML='This generation will cost <span class="token-original">10 AI tokens</span><span class="token-discounted">'+cost+' AI tokens</span><span class="token-discount-note">PRO · 10% OFF</span>';thumbnailTokenSummary.title='Pro price: 10% off the standard 10 AI token cost.';tokenDialogTitle.textContent='Use '+cost+' AI tokens?';tokenDialogCopy.innerHTML='Creating a thumbnail costs <span class="token-original">10 AI tokens</span> <span class="token-discounted">'+cost+' AI tokens</span> with Pro. You currently have <strong id="modalTokenBalance">'+tokenBalance+'</strong> AI tokens.';modalTokenBalance=document.getElementById('modalTokenBalance');}else{thumbnailTokenCost.textContent='This generation will cost 10 AI tokens';thumbnailTokenSummary.title='Each thumbnail costs 10 AI tokens';tokenDialogTitle.textContent='Use 10 AI tokens?';tokenDialogCopy.innerHTML='Creating a thumbnail costs 10 AI tokens. You currently have <strong id="modalTokenBalance">'+tokenBalance+'</strong> AI tokens.';modalTokenBalance=document.getElementById('modalTokenBalance');}}
-      function setStatus(message, error) { status.textContent = message || ''; status.classList.toggle('error', Boolean(error)); }
+      function setStatus(message, tone) {
+        if (tone === true) tone = 'error';
+        if (window.RBLXToolsToast?.showResult?.(status, message, tone)) return;
+        status.textContent = message || '';
+        status.classList.toggle('error', tone === 'error');
+      }
       function showGate(message) { workspace.hidden = true; gate.classList.add('visible'); gateMessage.textContent = message; }
       function getCachedUser() { try { var raw = localStorage.getItem('rblxtools_auth_user'); return raw ? JSON.parse(raw) : null; } catch (_error) { return null; } }
       function cacheCurrentUser(user) { try { if (user && typeof user === 'object') localStorage.setItem('rblxtools_auth_user', JSON.stringify(user)); } catch (_error) {} }
@@ -279,7 +284,10 @@
         try {
           var prepared = await Promise.all(incoming.slice(0, available).map(compressReference));
           references = references.concat(prepared); renderReferences();
-          if (incoming.length > available) setStatus('Only the first ' + available + ' image(s) were added.'); else setStatus('');
+          if (incoming.length > available) {
+            setStatus('');
+            window.RBLXToolsToast?.show('Only the first ' + available + ' image(s) were added.', 'warning');
+          } else setStatus('');
         } catch (error) { setStatus(error.message || 'Could not read that image.', true); }
       }
       input.addEventListener('change', function () { addFiles(input.files); input.value = ''; });
@@ -313,7 +321,7 @@
             throw new Error((payload && payload.error) || 'The thumbnail server returned an unexpected response.');
           }
           if (!payload || !payload.imageDataUrl) throw new Error('The thumbnail server did not return an image.');
-          setTokenBalance(payload.aiTokens); window.dispatchEvent(new CustomEvent('rblxtools-ai-token-balance', { detail:{ aiTokens: payload.aiTokens } })); var savedItem = null; if (canSaveChats && payload.historyItem) { savedItem = Object.assign({ prompt:submittedPrompt, references:submittedReferences, imageDataUrl:payload.imageDataUrl, downloadFileName:payload.downloadFileName, createdAt:Date.now() }, payload.historyItem); savedItem.prompt = savedItem.prompt || submittedPrompt; savedItem.references = Array.isArray(savedItem.references) ? savedItem.references : submittedReferences; savedItem.imageDataUrl = savedItem.imageDataUrl || payload.imageDataUrl; savedItem.downloadFileName = savedItem.downloadFileName || payload.downloadFileName; cacheHistoryItem(savedItem); activeHistoryId = savedItem.id; syncSavedChatAccess(); } appendAssistantTurn(payload.imageDataUrl, payload.downloadFileName, submittedPrompt, submittedReferences, savedItem && savedItem.id, savedItem && savedItem.feedback); setStatus('Thumbnail ready.');
+          setTokenBalance(payload.aiTokens); window.dispatchEvent(new CustomEvent('rblxtools-ai-token-balance', { detail:{ aiTokens: payload.aiTokens } })); var savedItem = null; if (canSaveChats && payload.historyItem) { savedItem = Object.assign({ prompt:submittedPrompt, references:submittedReferences, imageDataUrl:payload.imageDataUrl, downloadFileName:payload.downloadFileName, createdAt:Date.now() }, payload.historyItem); savedItem.prompt = savedItem.prompt || submittedPrompt; savedItem.references = Array.isArray(savedItem.references) ? savedItem.references : submittedReferences; savedItem.imageDataUrl = savedItem.imageDataUrl || payload.imageDataUrl; savedItem.downloadFileName = savedItem.downloadFileName || payload.downloadFileName; cacheHistoryItem(savedItem); activeHistoryId = savedItem.id; syncSavedChatAccess(); } appendAssistantTurn(payload.imageDataUrl, payload.downloadFileName, submittedPrompt, submittedReferences, savedItem && savedItem.id, savedItem && savedItem.feedback); setStatus('Thumbnail ready.', 'success');
         } catch (error) { setStatus(error.message || 'Could not generate the thumbnail.', true); }
         finally { button.disabled = false; button.textContent = 'Generate Thumbnail'; }
       }

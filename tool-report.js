@@ -40,9 +40,18 @@
         var response = await fetch("/api/community-posts/bug-reports", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         var result = await response.json().catch(function () { return {}; });
         if (!response.ok) throw new Error(result.error || "Could not submit your report. Please try again.");
+        if (window.RBLXToolsToast) {
+          close();
+          window.RBLXToolsToast.show("Report submitted and added to Community Bug Reports.", "success");
+          return;
+        }
         form.innerHTML = '<h2>Report received</h2><p>Your report was sent to the support team and added to Community Bug Reports.</p><div class="tool-report-actions"><button type="button" class="tool-report-submit">Done</button></div>';
         form.querySelector("button").onclick = close;
-      } catch (error) { status.textContent = error.message; submit.disabled = false; }
+      } catch (error) {
+        var message = error.message || "Could not send your report.";
+        if (!window.RBLXToolsToast?.showResult?.(status, message, "error")) status.textContent = message;
+        submit.disabled = false;
+      }
     };
     reason.focus();
   }

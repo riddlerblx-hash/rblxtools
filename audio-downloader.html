@@ -766,6 +766,10 @@
     }
 
     function setStatus(message, mode) {
+      if (window.RBLXToolsToast?.showResult?.(audioStatus, message, mode)) {
+        scheduleEmbedHeightReport();
+        return;
+      }
       audioStatus.className = "rblx-status" + (mode ? " " + mode : "");
       audioStatus.textContent = message || "";
       scheduleEmbedHeightReport();
