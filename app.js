@@ -2265,7 +2265,7 @@ app.post("/stripe/webhook", express.raw({ type: "application/json" }), async (re
             }));
           }
         }
-        await grantMembershipTokensFromStripeInvoice(invoice);
+        if (!await recordMembershipUpgradeInvoice(invoice)) await grantMembershipTokensFromStripeInvoice(invoice);
         break;
       }
 
@@ -5124,7 +5124,7 @@ function getStripePriceProductId(price) {
 }
 
 function getStripePriceId(price) {
-  return String(price?.id || "").trim();
+  return String(typeof price === "string" ? price : price?.id || "").trim();
 }
 
 function isDiscordBotLicenseSubscription(subscription) {
@@ -13009,6 +13009,7 @@ app.post("/auth/create-checkout-session", async (req, res) => {
     assertStripeCheckoutConfigured();
     if (wantsEmbeddedCheckout(req)) assertStripeEmbeddedCheckoutConfigured();
     const user = await requireAuthenticatedUser(req);
+    await requireNoExistingStripeMembership(user);
     const currentMembership = await resolveMembershipSnapshot(user);
     const priorXpMultiplier = getPaidXpMultiplier(currentMembership);
     const customerParams = await getStripeCheckoutCustomerParams(user);
@@ -13061,6 +13062,7 @@ app.post("/auth/create-pro-checkout-session", async (req, res) => {
     assertStripePortalConfigured();
     if (wantsEmbeddedCheckout(req)) assertStripeEmbeddedCheckoutConfigured();
     const user = await requireAuthenticatedUser(req);
+    await requireNoExistingStripeMembership(user);
     const currentMembership = await resolveMembershipSnapshot(user);
     const priorXpMultiplier = getPaidXpMultiplier(currentMembership);
     const customerParams = await getStripeCheckoutCustomerParams(user);
@@ -13086,6 +13088,234 @@ app.post("/auth/create-pro-checkout-session", async (req, res) => {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not create a Pro checkout session." });
   }
   });
+
+const membershipUpgradeRequests = new Set();
+
+function membershipUpgradeError(message, statusCode = 409) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+function membershipUpgradeTargets(plan, interval) {
+  if (plan === "pro") return interval === "month" ? [["pro", "year"]] : [];
+  return interval === "month" ? [["plus", "year"], ["pro", "month"], ["pro", "year"]] : [["pro", "year"]];
+}
+
+async function requireNoExistingStripeMembership(user) {
+  if (user.stripe_customer_id && await getPrimaryStripeSubscriptionForCustomer(user.stripe_customer_id, { retentionEligible: true })) {
+    throw membershipUpgradeError("Manage your current subscription from the subscriptions page before starting a new one.");
+  }
+}
+
+async function loadStripeMembershipForUpgrade(user) {
+  if (!user.stripe_customer_id) return null;
+  const subscription = await getPrimaryStripeSubscriptionForCustomer(user.stripe_customer_id);
+  if (!subscription) return null;
+  const [item, ...otherItems] = subscription.items?.data || [];
+  const price = item?.price;
+  const plan = getStripeSubscriptionPlan(subscription);
+  const interval = price?.recurring?.interval;
+  if (!item || otherItems.length || subscription.items.has_more || price?.recurring?.interval_count !== 1
+      || !["month", "year"].includes(interval) || item.quantity !== 1) {
+    throw membershipUpgradeError("This subscription needs to be managed through Billing.");
+  }
+  return { subscription, item, plan, interval };
+}
+
+async function getUpgradeInvoicePayment(invoice) {
+  const { data } = await stripeClient.invoicePayments.list({
+    invoice: invoice.id, status: "paid", limit: 2, expand: ["data.payment.payment_intent.latest_charge"],
+  });
+  const intent = data.length === 1 ? data[0].payment?.payment_intent : null;
+  return intent && typeof intent === "object" ? intent : null;
+}
+
+async function getMembershipUpgradeCredit(current) {
+  const { subscription, item } = current;
+  if (subscription.status !== "active" || subscription.collection_method !== "charge_automatically"
+      || subscription.schedule || subscription.cancel_at || subscription.cancel_at_period_end || subscription.pause_collection) {
+    throw membershipUpgradeError("Manage your current subscription in Billing before upgrading.");
+  }
+  const invoiceId = getStripePriceId(subscription.latest_invoice);
+  if (!invoiceId) throw membershipUpgradeError("A paid invoice for your current plan is required.");
+  const invoice = await stripeClient.invoices.retrieve(invoiceId);
+  const start = item.current_period_start ?? subscription.current_period_start;
+  const end = item.current_period_end ?? subscription.current_period_end;
+  const now = Math.floor(Date.now() / 1000);
+  const line = invoice.lines?.data?.find(entry =>
+    (entry.pricing?.price_details?.price || getStripePriceId(entry.price)) === item.price.id
+    && entry.period?.start === start && entry.amount > 0);
+  if (invoice.status !== "paid" || invoice.currency !== "usd" || !line || !(start <= now && now < end)) {
+    throw membershipUpgradeError("A paid invoice for your current plan is required.");
+  }
+  const intent = await getUpgradeInvoicePayment(invoice);
+  const charge = intent?.latest_charge;
+  const paidCents = Math.min(invoice.amount_paid, line.amount, charge?.amount_captured || 0);
+  const credit = paidCents - (charge?.amount_refunded || 0);
+  if (intent?.status !== "succeeded" || charge?.disputed || !Number.isSafeInteger(credit) || credit <= 0) {
+    throw membershipUpgradeError("The current payment could not be verified for upgrade credit.");
+  }
+  return { invoiceId, credit };
+}
+
+async function makeMembershipUpgradeQuote(current, plan, interval, payment) {
+  const priceId = await (plan === "pro" ? resolveProRecurringPrice(interval) : resolvePlusRecurringPrice(interval));
+  const price = await stripeClient.prices.retrieve(priceId);
+  if (!price.active || price.currency !== "usd" || price.recurring?.interval !== interval
+      || price.recurring?.interval_count !== 1 || !Number.isSafeInteger(price.unit_amount)
+      || price.unit_amount <= payment.credit) {
+    throw membershipUpgradeError("This upgrade price is unavailable.");
+  }
+  return {
+    plan, interval, priceId, invoiceId: payment.invoiceId, credit: payment.credit,
+    unitAmount: price.unit_amount, due: price.unit_amount - payment.credit, currency: price.currency,
+    product: getStripePriceId(price.product),
+    xpMultiplier: current.plan === "pro" ? 2 : 1.5,
+    tokens: getMembershipTokenCredits(plan, interval) - getMembershipTokenCredits(current.plan, current.interval),
+  };
+}
+
+function publicMembershipUpgradeQuote({ product, ...quote }) {
+  return quote;
+}
+
+function getMembershipUpgradeLine(invoice) {
+  if (!["subscription_update", "subscription_cycle"].includes(invoice?.billing_reason)) return null;
+  return invoice.lines?.data?.find(line => line.amount < 0 && line.metadata?.rblxMembershipUpgrade === "true") || null;
+}
+
+async function recordMembershipUpgradeInvoice(invoice) {
+  const line = getMembershipUpgradeLine(invoice);
+  if (!line) return false;
+  const customerId = getStripePriceId(invoice.customer);
+  const user = customerId && await getAuthUserByStripeCustomerId(customerId);
+  if (!user || invoice.status !== "paid" || invoice.currency !== "usd" || !invoice.amount_paid) return true;
+  const { previousPlan, previousInterval, plan, interval } = line.metadata;
+  if (!membershipUpgradeTargets(previousPlan, previousInterval).some(([targetPlan, targetInterval]) =>
+    plan === targetPlan && interval === targetInterval)) return true;
+  const title = "RBLXTools " + (plan === "pro" ? "Pro" : "Plus") + " membership upgrade";
+  const intent = await getUpgradeInvoicePayment(invoice);
+  await rewardsEngine.recordPurchase({
+    userId: user.id, sourceId: invoice.id, productType: "membership", title,
+    externalPaidCents: invoice.amount_paid, paymentIntentId: intent?.id || "",
+    metadata: { stripeInvoiceId: invoice.id, currency: invoice.currency },
+    xpMultiplier: previousPlan === "pro" ? 2 : 1.5,
+  });
+  await recordAccountTransaction({
+    userId: user.id, category: "purchases", sourceType: "stripe_membership_upgrade", sourceId: invoice.id,
+    title, amountDelta: -invoice.amount_paid, unit: "usd_cents", status: "confirmed", note: "Paid securely with Stripe",
+  });
+  const tokens = getMembershipTokenCredits(plan, interval) - getMembershipTokenCredits(previousPlan, previousInterval);
+  if (tokens > 0) {
+    await supabaseRequest("/rest/v1/rpc/grant_ai_token_purchase", {
+      method: "POST",
+      body: JSON.stringify({ p_session_id: "membership-upgrade:" + invoice.id, p_user_id: user.id, p_tokens: tokens }),
+    });
+  }
+  return true;
+}
+
+app.get("/auth/membership-upgrades", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const user = await requireAuthenticatedUser(req);
+    const current = await loadStripeMembershipForUpgrade(user);
+    if (!current) return res.json({ current: null, quotes: [] });
+    const { subscription, plan, interval } = current;
+    const targets = membershipUpgradeTargets(plan, interval);
+    let quotes = [];
+    let reason = "";
+    if (targets.length) {
+      try {
+        if (subscription.pending_update) {
+          const invoice = await stripeClient.invoices.retrieve(getStripePriceId(subscription.latest_invoice));
+          const upgrade = getMembershipUpgradeLine(invoice)?.metadata;
+          if (!upgrade || invoice.status !== "open") throw membershipUpgradeError("Finish the pending change in Billing first.");
+          const { plan: targetPlan, interval: targetInterval, sourceInvoiceId, priceId } = upgrade;
+          quotes = [{
+            plan: targetPlan, interval: targetInterval, priceId, invoiceId: sourceInvoiceId,
+            due: invoice.amount_due, currency: invoice.currency, xpMultiplier: plan === "pro" ? 2 : 1.5, pending: true,
+          }];
+        } else {
+          const payment = await getMembershipUpgradeCredit(current);
+          const options = await Promise.allSettled(targets.map(([targetPlan, targetInterval]) =>
+            makeMembershipUpgradeQuote(current, targetPlan, targetInterval, payment)));
+          quotes = options.filter(result => result.status === "fulfilled").map(result => publicMembershipUpgradeQuote(result.value));
+          if (!quotes.length) reason = "Upgrade pricing is unavailable. You can manage your subscription in Billing.";
+        }
+      } catch (error) {
+        reason = error.statusCode === 409 ? error.message : "Upgrade pricing is unavailable right now.";
+      }
+    }
+    return res.json({ current: { plan, interval }, quotes, reason });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Could not load membership upgrades." });
+  }
+});
+
+app.post("/auth/membership-upgrades", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  let userId;
+  try {
+    if (!req.is("application/json")) throw membershipUpgradeError("Invalid upgrade request.", 400);
+    const user = await requireAuthenticatedUser(req);
+    if (membershipUpgradeRequests.has(user.id)) throw membershipUpgradeError("Your upgrade is already being processed.");
+    userId = user.id;
+    membershipUpgradeRequests.add(userId);
+    const { plan, interval, priceId, invoiceId, due } = req.body || {};
+    const current = await loadStripeMembershipForUpgrade(user);
+    if (!current || !membershipUpgradeTargets(current.plan, current.interval).some(([targetPlan, targetInterval]) =>
+      plan === targetPlan && interval === targetInterval)) throw membershipUpgradeError("This upgrade is no longer available.");
+    const { subscription, item } = current;
+    if (subscription.pending_update) {
+      const invoice = await stripeClient.invoices.retrieve(getStripePriceId(subscription.latest_invoice));
+      const upgrade = getMembershipUpgradeLine(invoice)?.metadata;
+      if (invoice.status === "open" && invoice.hosted_invoice_url && invoice.amount_due === due
+          && upgrade?.priceId === priceId && upgrade?.sourceInvoiceId === invoiceId) {
+        return res.json({ url: invoice.hosted_invoice_url });
+      }
+      throw membershipUpgradeError("Finish or cancel your pending upgrade in Billing first.");
+    }
+    const payment = await getMembershipUpgradeCredit(current);
+    const quote = await makeMembershipUpgradeQuote(current, plan, interval, payment);
+    if (priceId !== quote.priceId || invoiceId !== quote.invoiceId || due !== quote.due) {
+      throw membershipUpgradeError("This upgrade price changed. Refresh the plans and try again.");
+    }
+    const items = [{ id: item.id, price: quote.priceId }];
+    const preview = await stripeClient.invoices.createPreview({
+      subscription: subscription.id,
+      subscription_details: { items, billing_cycle_anchor: "now", proration_behavior: "none" },
+      invoice_items: [{ amount: -quote.credit, currency: quote.currency, discountable: false }],
+    });
+    if (preview.currency !== quote.currency || preview.amount_due !== quote.due) {
+      throw membershipUpgradeError("Stripe quoted a different total. Review the subscription in Billing before upgrading.");
+    }
+    const updated = await stripeClient.subscriptions.update(subscription.id, {
+      items, billing_cycle_anchor: "now", proration_behavior: "none", payment_behavior: "pending_if_incomplete",
+      add_invoice_items: [{
+        price_data: { product: quote.product, unit_amount: -quote.credit, currency: quote.currency },
+        metadata: {
+          rblxMembershipUpgrade: "true", sourceInvoiceId: quote.invoiceId, priceId: quote.priceId,
+          previousPlan: current.plan, previousInterval: current.interval, plan, interval,
+        },
+      }],
+      expand: ["latest_invoice"],
+    }, { idempotencyKey: "membership-upgrade:" + subscription.id + ":" + quote.invoiceId });
+    const invoice = updated.latest_invoice;
+    if (!updated.pending_update && invoice?.status === "paid" && updated.items?.data?.[0]?.price?.id === quote.priceId) {
+      return res.json({ paid: true });
+    }
+    if (updated.pending_update && invoice?.status === "open" && invoice.hosted_invoice_url) {
+      return res.json({ url: invoice.hosted_invoice_url });
+    }
+    throw membershipUpgradeError("Check Billing for the status of your upgrade before trying again.");
+  } catch (error) {
+    const status = error.statusCode || 500;
+    if (status >= 500) console.error("Membership upgrade failed:", error.message);
+    return res.status(status).json({ error: status >= 500 ? "Could not complete the upgrade. Check Billing before trying again." : error.message });
+  } finally {
+    if (userId) membershipUpgradeRequests.delete(userId);
+  }
+});
 
 app.get("/auth/membership-pricing", async (_req, res) => {
   try {

@@ -842,12 +842,6 @@
       transform: scaleX(-1);
     }
 
-    .robux-checkout-link {
-      border-color: rgba(103, 188, 255, 0.46) !important;
-      background: linear-gradient(135deg, rgba(39, 120, 215, 0.46), rgba(34, 73, 135, 0.56)) !important;
-      box-shadow: 0 14px 26px rgba(33, 112, 215, 0.18) !important;
-    }
-
     @keyframes cardSweep {
       0% { transform: translateX(-160%) rotate(12deg); }
       100% { transform: translateX(340%) rotate(12deg); }
@@ -869,13 +863,9 @@
       50% { transform: translateY(-10px) scale(1.12); opacity: 0.34; }
     }
 
-    @keyframes ctaPulse {
-      0%, 100% {
-        box-shadow: 0 14px 24px rgba(31, 185, 85, 0.24), 0 0 0 0 rgba(79, 230, 126, 0.26);
-      }
-      50% {
-        box-shadow: 0 18px 30px rgba(31, 185, 85, 0.34), 0 0 0 12px rgba(79, 230, 126, 0);
-      }
+    @keyframes membershipButtonGlow {
+      0%, 100% { box-shadow: 0 0 12px rgb(var(--billing-glow) / 39%), inset 0 0 9px rgb(var(--billing-glow) / 16%); }
+      50% { box-shadow: 0 0 26px rgb(var(--billing-glow) / 76%), inset 0 0 16px rgb(var(--billing-glow) / 27%); }
     }
 
     .coupon-code {
@@ -912,7 +902,6 @@
       letter-spacing: 0.18px;
       cursor: pointer;
       transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
-      animation: ctaPulse 1.9s ease-in-out infinite;
     }
 
     .cta:hover:not(:disabled) {
@@ -927,13 +916,31 @@
       filter: none;
     }
 
-    .cta.is-owned:disabled {
+    #plansGrid .plan-card .cta.is-billing-action {
+      --billing-glow: 49 237 127;
+      background: linear-gradient(135deg, #12884d, #09582f) !important;
+      border: 1px solid #5df59d !important;
+      color: #fff !important;
+      animation: membershipButtonGlow 2.15s ease-in-out infinite !important;
+    }
+
+    #plansGrid .plan-card .cta.is-billing-action:is(.is-owned,.is-upgrade) {
+      --billing-glow: 75 150 255;
+      background: linear-gradient(135deg, #245ace, #143c78) !important;
+      border-color: #83baff !important;
+      animation-duration: 2.5s !important;
+    }
+
+    #plansGrid .cta.is-owned:disabled {
       opacity: 1;
       cursor: default;
-      background: linear-gradient(180deg, #265fac, #16375f) !important;
-      border: 1px solid #639fff !important;
-      box-shadow: none;
-      animation: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #plansGrid .plan-card .cta.is-billing-action {
+        animation: none !important;
+        box-shadow: 0 0 14px rgb(var(--billing-glow) / 45%) !important;
+      }
     }
 
     #plusUpgradeBtn[hidden] { display: none; }
@@ -1327,7 +1334,7 @@
     .billing-toggle { display:flex; width:max-content; max-width:100%; gap:4px; margin:0 auto 20px; padding:4px; border:1px solid rgba(123,164,255,.25); border-radius:999px; background:rgba(11,20,35,.82); box-shadow:0 12px 26px rgba(0,0,0,.18); }
     .billing-toggle button { min-height:36px; border:0; border-radius:999px; padding:0 15px; cursor:pointer; color:#aebbd0; background:transparent; font:800 11px/1 Arial,sans-serif; }
     .billing-toggle button.is-active { color:#07101c; background:linear-gradient(135deg,#38e6e0,#79a4ff); box-shadow:0 7px 16px rgba(56,230,224,.2); }
-    .billing-toggle button[data-billing="year"]::after { content:'Save 17%+'; margin-left:6px; color:#7ff3a8; font-size:9px; font-weight:900; }.price-value .annual-list-price { margin-right:7px; color:#ff8a95; text-decoration:line-through; text-decoration-color:#ff4858; text-decoration-thickness:2px; font-size:.58em; vertical-align:middle; }.price-value .annual-sale-price { color:inherit; }.price-save { min-height:18px; }
+    .annual-saving:not([hidden]) { display:inline-block; margin-left:6px; padding:3px 5px; border-radius:6px; background:#163529; color:#a5ffc0; font-size:9px; font-weight:900; }.price-value .annual-list-price { margin-right:7px; color:#ff8a95; text-decoration:line-through; text-decoration-color:#ff4858; text-decoration-thickness:2px; font-size:.58em; vertical-align:middle; }.price-value .annual-sale-price { color:inherit; }.price-save { min-height:18px; }
     .pro-sale-callout { display:inline-flex; align-items:center; gap:5px; margin-top:7px; padding:5px 8px; border:1px solid rgba(112,255,220,.38); border-radius:999px; color:#bfffee; background:rgba(22,119,99,.18); font-size:9px; font-weight:900; letter-spacing:.03em; }.pro-sale-callout strong { color:#fff2b7; }.sale-price-old { margin-right:7px; color:#ff9ca6; text-decoration:line-through; text-decoration-color:#ff4858; text-decoration-thickness:2px; font-size:.58em; vertical-align:middle; }.annual-credit-old { color:#ff9ca6; text-decoration:line-through; text-decoration-color:#ff4858; text-decoration-thickness:2px; }.annual-credit-bonus { display:block; margin-top:3px; color:#90f6d5; font-size:9px; font-weight:900; }
     /* With Free out of the storefront, Plus and Pro each get a full-width card. */
     @media (min-width:901px) {
@@ -1362,7 +1369,7 @@
     </section>
     <div class="billing-toggle" role="group" aria-label="Billing period">
       <button type="button" class="is-active" data-billing="month" aria-pressed="true">Monthly</button>
-      <button type="button" data-billing="year" aria-pressed="false">Annual</button>
+      <button type="button" data-billing="year" aria-pressed="false">Annual<span class="annual-saving" id="annualSaving" hidden></span></button>
     </div>
 
     <section class="plan-banner">
@@ -1559,10 +1566,10 @@
             </div>
 
             <div class="plus-cta-group">
-              <button id="plusCheckoutBtn" class="cta" type="button">Subscribe for $1.00/mo</button>
-              <button id="plusUpgradeBtn" class="cta secondary" type="button" hidden>Upgrade to Pro</button>
+              <button id="plusCheckoutBtn" class="cta is-billing-action" type="button">Subscribe for $1.00/mo</button>
+              <button id="plusUpgradeBtn" class="cta secondary is-billing-action is-upgrade" type="button" hidden>Upgrade to Pro</button>
               <div class="robux-checkout-divider" aria-hidden="true">OR</div>
-              <a class="cta secondary cta-link robux-checkout-link" href="https://discord.gg/SXKbEw4zwZ" target="_blank" rel="noopener noreferrer">Pay with Robux</a>
+              <a class="cta secondary cta-link robux-checkout-link is-billing-action" href="https://discord.gg/SXKbEw4zwZ" target="_blank" rel="noopener noreferrer">Pay with Robux</a>
             </div>
             <div class="cta-subcopy">One clean upgrade. Premium tools, faster actions, and a way better overall workflow.</div>
           </div>
@@ -1651,9 +1658,9 @@
 
             <div class="note-box">Best for power users who want the widest thumbnail controls and heavier creator workflows.</div>
             <div class="plus-cta-group">
-              <button id="proCheckoutBtn" class="cta" type="button">Subscribe for $5.00/mo</button>
+              <button id="proCheckoutBtn" class="cta is-billing-action" type="button">Subscribe for $5.00/mo</button>
               <div class="robux-checkout-divider" aria-hidden="true">OR</div>
-              <a class="cta secondary cta-link robux-checkout-link" href="https://discord.gg/SXKbEw4zwZ" target="_blank" rel="noopener noreferrer">Pay with Robux</a>
+              <a class="cta secondary cta-link robux-checkout-link is-billing-action" href="https://discord.gg/SXKbEw4zwZ" target="_blank" rel="noopener noreferrer">Pay with Robux</a>
             </div>
           </div>
         </article>
@@ -1762,6 +1769,10 @@
       var billingInterval = "month";
       var membershipPricing = null;
       var currentMembershipPlan = "free";
+      var membershipUpgrades = null;
+      var checkoutInProgress = false;
+      var annualSaving = document.getElementById("annualSaving");
+      var annualListPrices = { plus:{ unitAmount:1199, currency:"usd" }, pro:{ unitAmount:4999, currency:"usd" } };
         var loginRedirectTimer = 0;
         var loginCountdownTimer = 0;
         var planCards = Array.prototype.slice.call(document.querySelectorAll(".plan-card"));
@@ -1791,21 +1802,58 @@
           return "Subscribe for " + formatMembershipPrice(price) + (billingInterval === "year" ? "/yr" : "/mo");
         }
 
+        function getUpgradeQuote(plan) {
+          return membershipUpgrades?.quotes?.find(function(quote) {
+            return quote.plan === plan && quote.interval === billingInterval;
+          });
+        }
+
+        function isCurrentPlan(plan) {
+          if (plan === "plus" && currentMembershipPlan === "pro") return true;
+          if (plan !== currentMembershipPlan) return false;
+          var interval = membershipUpgrades?.current?.interval;
+          return !interval || interval === billingInterval || interval === "year";
+        }
+
+        function updatePlanButton(button, plan) {
+          if (!button) return;
+          var active = isCurrentPlan(plan);
+          var quote = getUpgradeQuote(plan);
+          var name = (plan === "pro" ? "Pro" : "Plus");
+          var upgrade = !active && Boolean(quote || membershipUpgrades?.current);
+          button.classList.toggle("is-owned", active);
+          button.classList.toggle("is-upgrade", upgrade);
+          button.disabled = active || checkoutInProgress;
+          if (active) {
+            button.textContent = plan === "plus" && currentMembershipPlan === "pro" ? "Included with Pro" : name + " Plan Active";
+          } else if (quote) {
+            var target = name + (billingInterval === "year" ? " Annual" : "");
+            button.textContent = quote.pending ? "Finish " + target + " upgrade" : "Upgrade to " + target + " for " + formatMembershipPrice({ unitAmount: quote.due, currency: quote.currency });
+          } else {
+            button.textContent = upgrade ? "Manage " + name + " upgrade" : subscribeLabel(plan);
+          }
+        }
+
         function updateBillingUi() {
-          var ownsPro = currentMembershipPlan === "pro";
-          if (plusCheckoutBtn) plusCheckoutBtn.textContent = ownsPro ? "Included with Pro" : currentMembershipPlan === "plus" ? "Plus Plan Active" : subscribeLabel("plus");
-          if (proCheckoutBtn) proCheckoutBtn.textContent = ownsPro ? "Pro Plan Active" : subscribeLabel("pro");
+          updatePlanButton(plusCheckoutBtn, "plus");
+          updatePlanButton(proCheckoutBtn, "pro");
+          if (plusUpgradeBtn) plusUpgradeBtn.hidden = currentMembershipPlan !== "plus";
+          var proAnnual = membershipPricing?.pro?.year;
+          var proList = annualListPrices.pro;
+          var proSavings = proAnnual?.currency === proList.currency && proAnnual.unitAmount < proList.unitAmount
+            ? Math.round(100 * (1 - proAnnual.unitAmount / proList.unitAmount)) : 0;
+          annualSaving.hidden = proSavings <= 0;
+          annualSaving.textContent = proSavings > 0 ? "Save up to " + proSavings + "%" : "";
           billingButtons.forEach(function(button) {
             var active = button.getAttribute("data-billing") === billingInterval;
             button.classList.toggle("is-active", active);
             button.setAttribute("aria-pressed", String(active));
           });
-          var annualListPrices = { plus:{ unitAmount:1199, currency:"usd" }, pro:{ unitAmount:4999, currency:"usd" } };
           priceValues.forEach(function(element) {
             var plan = element.getAttribute("data-membership-price");
             var price = selectedMembershipPrice(plan);
             var annualListPrice = annualListPrices[plan];
-            if (price && billingInterval === "year" && annualListPrice) element.innerHTML = '<span class="annual-list-price">' + formatMembershipPrice(annualListPrice) + '</span><span class="annual-sale-price">' + formatMembershipPrice(price) + '</span>';
+            if (price && billingInterval === "year" && annualListPrice?.currency === price.currency && price.unitAmount < annualListPrice.unitAmount) element.innerHTML = '<span class="annual-list-price">' + formatMembershipPrice(annualListPrice) + '</span><span class="annual-sale-price">' + formatMembershipPrice(price) + '</span>';
             else if (price) element.textContent = formatMembershipPrice(price);
           });
           priceSubtitles.forEach(function(element) {
@@ -1822,25 +1870,32 @@
             element.textContent = "Billed yearly · " + effective + "/mo equivalent" + comparison;
           });
           var isAnnualBilling = billingInterval === "year";
+          var plusUpgrade = getUpgradeQuote("plus");
+          var proUpgrade = getUpgradeQuote("pro");
           if (plusTokenBenefit) plusTokenBenefit.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">360</span> 500 AI Credits Every Year <small class="annual-credit-bonus">+140 Bonus AI Tokens</small>' : "30 Tokens Every Month";
           if (plusTokenPerkIcon) plusTokenPerkIcon.textContent = isAnnualBilling ? "500" : "30";
           if (plusTokenPerkTitle) plusTokenPerkTitle.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">360</span> 500 AI Credits Every Year <small class="annual-credit-bonus">+140 Bonus AI Tokens</small>' : "30 tokens every month";
-          if (plusTokenPerkCopy) plusTokenPerkCopy.textContent = isAnnualBilling ? "All 500 AI tokens are added instantly after your successful annual Plus payment." : "A fresh 30 AI tokens are added after every successful Plus monthly payment.";
+          if (plusTokenPerkCopy) plusTokenPerkCopy.textContent = plusUpgrade?.tokens > 0
+            ? plusUpgrade.tokens.toLocaleString() + " additional AI credits are added after the upgrade payment."
+            : isAnnualBilling ? "All 500 AI tokens are added instantly after your successful annual Plus payment." : "A fresh 30 AI tokens are added after every successful Plus monthly payment.";
           if (proTokenBenefit) proTokenBenefit.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">2,400</span> 3,000 AI Credits Every Year <small class="annual-credit-bonus">+600 Bonus AI Tokens</small>' : "200 AI Credits Every Month";
           if (proTokenPerkIcon) proTokenPerkIcon.textContent = isAnnualBilling ? "3000" : "200";
           if (proTokenPerkTitle) proTokenPerkTitle.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">2,400</span> 3,000 AI Credits Every Year <small class="annual-credit-bonus">+600 Bonus AI Tokens</small>' : "200 AI Credits Every Month";
-          if (proTokenPerkCopy) proTokenPerkCopy.textContent = isAnnualBilling ? "All 3,000 AI credits are added instantly after your successful annual Pro payment." : "A fresh 200 AI credits are added after every successful Pro monthly payment.";
+          if (proTokenPerkCopy) proTokenPerkCopy.textContent = proUpgrade?.tokens > 0
+            ? proUpgrade.tokens.toLocaleString() + " additional AI credits are added after the upgrade payment."
+            : isAnnualBilling ? "All 3,000 AI credits are added instantly after your successful annual Pro payment." : "A fresh 200 AI credits are added after every successful Pro monthly payment.";
           if (proAnnualTokenHighlight) proAnnualTokenHighlight.innerHTML = isAnnualBilling ? 'Annual Pro includes <span class="annual-credit-old">2,400</span> 3,000 AI credits instantly <span class="annual-credit-bonus">+600 Bonus AI Tokens</span>.' : "Choose annual Pro for 3,000 AI credits instantly, or get 200 AI credits after each successful monthly Pro payment.";
           priceSavings.forEach(function(element) {
             var plan = element.getAttribute("data-membership-save");
-            var annualPrice = membershipPricing && membershipPricing[plan] && membershipPricing[plan].year;
-            var annualListPrice = annualListPrices[plan];
-            var annualTotal = Number(annualPrice && annualPrice.unitAmount) || 0;
-            var listTotal = Number(annualListPrice && annualListPrice.unitAmount) || 0;
-            var savingPercent = listTotal > annualTotal ? Math.round((1 - annualTotal / listTotal) * 100) : 0;
-            var selectedPrice = membershipPricing && membershipPricing[plan] && membershipPricing[plan][billingInterval];
-            var purchaseXp = Math.max(0, Math.floor((Number(selectedPrice && selectedPrice.unitAmount) || 0) / 100 * 50));
-            var purchaseMultiplier = currentMembershipPlan === "pro" ? 2 : currentMembershipPlan === "plus" ? 1.5 : 1;
+            var quote = getUpgradeQuote(plan);
+            if (isCurrentPlan(plan) || (membershipUpgrades?.current && !quote)) {
+              element.textContent = "";
+              element.style.display = "none";
+              return;
+            }
+            var purchaseCents = quote?.due ?? selectedMembershipPrice(plan)?.unitAmount ?? 0;
+            var purchaseXp = Math.max(0, Math.floor(purchaseCents / 100 * 50));
+            var purchaseMultiplier = quote?.xpMultiplier ?? (currentMembershipPlan === "pro" ? 2 : currentMembershipPlan === "plus" ? 1.5 : 1);
             element.innerHTML = purchaseMultiplier > 1
               ? '<s style="margin-right:5px;color:#ff747d;text-decoration-color:#ff3f50">+' + purchaseXp.toLocaleString() + ' XP</s> <strong style="color:#83f4ae">+' + Math.round(purchaseXp * purchaseMultiplier).toLocaleString() + ' XP</strong>'
               : '<strong style="color:#83f4ae">+' + purchaseXp.toLocaleString() + ' XP</strong>';
@@ -2129,17 +2184,6 @@
           proOwnedPill.style.display = isPro ? "inline-flex" : "none";
         }
 
-        if (plusCheckoutBtn) {
-          plusCheckoutBtn.classList.toggle("is-owned", isPlus || isPro);
-          plusCheckoutBtn.disabled = isPlus || isPro;
-        }
-
-        if (proCheckoutBtn) {
-          proCheckoutBtn.classList.toggle("is-owned", isPro);
-          proCheckoutBtn.disabled = isPro;
-        }
-
-        if (plusUpgradeBtn) plusUpgradeBtn.hidden = !isPlus;
       }
 
       async function detectPlanState() {
@@ -2151,24 +2195,65 @@
           var payload = await response.json().catch(function () { return null; });
           if (!payload?.user?.id) { applyPlanState("guest"); return; }
           applyPlanState(hasPlusFromPayload(payload) ? (String(payload.user.plan || "plus").toLowerCase() === "pro" ? "pro" : "plus") : "free");
+          if (currentMembershipPlan !== "free") {
+            membershipUpgrades = await apiRequest("/auth/membership-upgrades").catch(function () { return null; });
+            updateBillingUi();
+          }
         } catch (_error) { applyPlanState("guest"); }
       }
 
       async function startCheckout(plan, button) {
-        if (button.disabled) return;
-        button.disabled = true;
+        if (button.disabled || checkoutInProgress) return;
+        checkoutInProgress = true;
+        updateBillingUi();
+        var navigating = false;
         try {
           var token = await getCheckoutAuthToken();
           if (token === null) {
             window.RBLXToolsToast.show("Sign up or log in to continue to checkout.", "info");
             openLoginRedirectPopup();
-            button.disabled = false;
+            return;
+          }
+
+          var quote = getUpgradeQuote(plan);
+          if (quote) {
+            var amount = formatMembershipPrice({ unitAmount: quote.due, currency: quote.currency });
+            if (!quote.pending) {
+              var renewal = formatMembershipPrice(quote) + (quote.interval === "year" ? "/year" : "/month");
+              var name = (plan === "pro" ? "Pro" : "Plus") + (quote.interval === "year" ? " Annual" : " Monthly");
+              var credit = formatMembershipPrice({ unitAmount: quote.credit, currency: quote.currency });
+              if (!window.confirm("Switch to " + name + " and pay " + amount + " today after your " + credit + " membership credit? Your new billing period starts today and renews at " + renewal + ".")) return;
+            }
+            var upgrade = await apiRequest("/auth/membership-upgrades", {
+              method: "POST", headers: buildCheckoutHeaders(token),
+              body: JSON.stringify({ plan: quote.plan, interval: quote.interval, priceId: quote.priceId, invoiceId: quote.invoiceId, due: quote.due })
+            });
+            if (upgrade?.url) {
+              window.location.assign(upgrade.url);
+              navigating = true;
+            } else if (upgrade?.paid) {
+              window.RBLXToolsToast.show("Membership upgraded.", "success");
+              membershipUpgrades = await apiRequest("/auth/membership-upgrades").catch(function () { return null; });
+              applyPlanState(plan);
+            } else {
+              throw new Error("Check Billing for the status of your upgrade before trying again.");
+            }
+            return;
+          }
+
+          if (membershipUpgrades?.current) {
+            window.RBLXToolsToast.show(membershipUpgrades.reason || "Manage your current subscription in Billing.", "info");
             return;
           }
           openRblxToolsCheckout(plan, { billing: billingInterval });
+          navigating = true;
         } catch (error) {
-          button.disabled = false;
           window.RBLXToolsToast.show(error.message || "Could not open checkout.", "error");
+        } finally {
+          if (!navigating) {
+            checkoutInProgress = false;
+            updateBillingUi();
+          }
         }
       }
 
