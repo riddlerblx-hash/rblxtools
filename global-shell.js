@@ -7895,6 +7895,62 @@
     }
   }
 
+  function initSharedDiscordToolPromos(pageHost) {
+    var promos = pageHost.querySelectorAll(".rblx-discord-tool-promo");
+    if (!promos.length) return;
+    var commandPreview = [
+      ["/clothing", "Download shirt and pants templates."],
+      ["/ugc", "Download a textured Roblox UGC model."],
+      ["/media", "Download Roblox media and assets."],
+      ["/audio", "Download Roblox audio assets."],
+      ["/animations", "Download Roblox animation data."],
+      ["/robux", "Calculate tax, DevEx, prices, and splits."],
+      ["/verify license", "Activate the bot in your server."],
+      ["/tools", "See all commands in Discord."]
+    ];
+    promos.forEach(function (promo) {
+      if (promo.querySelector(".rblx-discord-tool-commands")) return;
+      var heading = promo.querySelector("h2");
+      var intro = promo.querySelector("p");
+      var link = promo.querySelector("a");
+      if (!heading || !intro || !link) return;
+
+      var header = document.createElement("div");
+      header.className = "rblx-discord-tool-header";
+      var icon = document.createElement("img");
+      icon.src = "/assets/rblxtools-logo.png";
+      icon.alt = "";
+      icon.width = icon.height = 44;
+      icon.loading = "lazy";
+      var badge = document.createElement("span");
+      badge.className = "rblx-discord-tool-app";
+      badge.textContent = "APP";
+      heading.appendChild(badge);
+      heading.before(header);
+      header.append(icon, heading);
+      intro.textContent = "Add the bot to your Discord server and verify your license to use RBLXTools commands there.";
+
+      var commandSection = document.createElement("div");
+      commandSection.className = "rblx-discord-tool-commands";
+      var label = document.createElement("h3");
+      label.textContent = "Commands";
+      var list = document.createElement("dl");
+      commandPreview.forEach(function (entry) {
+        var item = document.createElement("div");
+        var name = document.createElement("dt");
+        var command = document.createElement("code");
+        command.textContent = entry[0];
+        name.appendChild(command);
+        var description = document.createElement("dd");
+        description.textContent = entry[1];
+        item.append(name, description);
+        list.appendChild(item);
+      });
+      commandSection.append(label, list);
+      link.before(commandSection);
+    });
+  }
+
   function initSharedToolStyles() {
     var forcedToolActionStyle = document.createElement("style");
     forcedToolActionStyle.textContent = '@keyframes rblxFetchActionPulse{0%,100%{transform:translateY(0) scale(1);box-shadow:0 10px 24px rgba(20,206,101,.34),0 0 0 0 rgba(61,234,125,.26)}50%{transform:translateY(-2px) scale(1.018);box-shadow:0 16px 34px rgba(20,206,101,.52),0 0 0 6px rgba(61,234,125,0)}}.rblx-forced-fetch-action{border-color:rgba(152,255,185,.95)!important;background:linear-gradient(135deg,#3ae486,#11904a)!important;color:#f5fff8!important;animation:rblxFetchActionPulse 2.15s ease-in-out infinite!important}.rblx-shell-renewal-notice [data-shell-renew-membership]{border:1px solid rgba(166,255,193,.9)!important;border-style:solid!important;outline:0!important;background:linear-gradient(135deg,#32db7b,#159c50)!important;color:#f4fff7!important;box-shadow:0 8px 20px rgba(21,210,105,.38)!important}.rblx-shell-renewal-notice [data-shell-renewal-decline]{border:1px solid rgba(255,119,128,.72)!important;border-style:solid!important;outline:0!important;background:linear-gradient(135deg,#d93c4b,#941f31)!important;color:#fff4f5!important;box-shadow:0 8px 18px rgba(198,39,57,.22)!important}.rblx-shell-renewal-notice [data-shell-renewal-dismiss]{border:1px dashed rgba(235,240,248,.58)!important;outline:0!important;background:transparent!important;color:#e6eaf2!important;box-shadow:none!important}html[data-rblx-theme] #rblxShellPage :is(.balance,.goal,.reward,.feature,.art,.art span,.tabs,.modal-card,.modal-art,.modal-copy,.points-chart,.points-chart-item,.cash-conversion,.modal-options,.goal-controls select){border-color:color-mix(in srgb,var(--rblx-theme-accent) 46%,rgba(255,255,255,.16))!important;background:radial-gradient(circle at 88% 0,color-mix(in srgb,var(--rblx-theme-accent-2) 14%,transparent),transparent 38%),linear-gradient(145deg,var(--rblx-theme-surface),var(--rblx-theme-surface-2))!important;color:#f5f7fb!important;box-shadow:none!important}html[data-rblx-theme] #rblxShellPage :is(.pill,.modal-options button,.goal-box,.modal button.action,.close){border-color:color-mix(in srgb,var(--rblx-theme-accent) 58%,rgba(255,255,255,.16))!important;background:color-mix(in srgb,var(--rblx-theme-accent) 18%,var(--rblx-theme-surface-2))!important;color:#f5f7fb!important}body.rblx-dedicated-account-page #rbtools-account-overview :is(.acct-tab-panel,.acct-block,.acct-referral-content,.acct-transactions,.acct-bot-dashboard){overflow:visible!important;clip-path:none!important;mask-image:none!important;contain:none!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment{gap:4px!important;padding:4px!important;overflow:visible!important;border:1px solid color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 56%,rgba(255,255,255,.17))!important;border-radius:11px!important;background:var(--rblx-theme-surface-2,#0d1628)!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage #ugcInputModeSegment{grid-template-columns:repeat(3,minmax(0,1fr))!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment button{min-height:34px!important;border:1px solid transparent!important;border-radius:7px!important;background:transparent!important;color:#b9c8dc!important;box-shadow:none!important}html[data-rblx-theme] body.rblx-ugc-studio-page #rblxShellPage .ugc-segment button.is-active{border-color:var(--rblx-theme-accent-2,#6ba8ff)!important;background:linear-gradient(135deg,color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 36%,transparent),color-mix(in srgb,var(--rblx-theme-accent-2,#8bd8ff) 19%,transparent))!important;color:#fff!important;box-shadow:inset 0 -2px 0 var(--rblx-theme-accent-2,#6ba8ff),0 5px 14px color-mix(in srgb,var(--rblx-theme-accent,#6ba8ff) 20%,transparent)!important}';
@@ -8124,6 +8180,7 @@
     initSharedToolShowcase();
     initSharedToolActivityFeed();
     initSharedToolStats();
+    initSharedDiscordToolPromos(pageHost);
     initSharedToolStyles();
     function enforceRenewalNoticeActionStyles() {
       var renewalActions = [

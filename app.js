@@ -287,9 +287,9 @@ const AI_THUMBNAIL_TOKEN_COST = 10;
 const AI_THUMBNAIL_FREE_REFERENCES = 3;
 const AI_THUMBNAIL_PRO_REFERENCES = 6;
 const PLUS_MONTHLY_AI_TOKEN_CREDITS = 30;
-const PLUS_ANNUAL_AI_TOKEN_CREDITS = 500;
+const PLUS_ANNUAL_AI_TOKEN_CREDITS = 1000;
 const PRO_MONTHLY_AI_TOKEN_CREDITS = 200;
-const PRO_ANNUAL_AI_TOKEN_CREDITS = 3000;
+const PRO_ANNUAL_AI_TOKEN_CREDITS = 2400;
 const AI_TOKEN_PACKAGES = [
   { key: "20", title: "200 Tokens", tokens: 200, bonusTokens: 200, priceCents: 379, currency: "usd", productId: String(process.env.STRIPE_AI_TOKENS_PRODUCT_20 || "prod_V9siwVVdZ6u716").trim(), priceId: String(process.env.STRIPE_AI_TOKENS_PRICE_20 || "price_1U9YwwGrZOEMBkuuGypX9VtO").trim() },
   { key: "45", title: "450 Tokens", tokens: 450, bonusTokens: 100, priceCents: 599, currency: "usd", productId: String(process.env.STRIPE_AI_TOKENS_PRODUCT_45 || "prod_V9Y889mVAR74WR").trim() },
@@ -3667,12 +3667,13 @@ function normalizeBillingInterval(value) {
   return String(value || "").trim().toLowerCase() === "year" ? "year" : "month";
 }
 
-function serializeMembershipPrice(price) {
+function serializeMembershipPrice(price, plan) {
   return price && price.id ? {
     id: String(price.id),
     unitAmount: Number(price.unit_amount || 0),
     currency: String(price.currency || "usd"),
     interval: String(price.recurring?.interval || "month"),
+    aiCredits: getMembershipTokenCredits(plan, price.recurring?.interval),
   } : null;
 }
 
@@ -13129,7 +13130,25 @@ async function getUpgradeInvoicePayment(invoice) {
   return intent && typeof intent === "object" ? intent : null;
 }
 
-async function getMembershipUpgradeCredit(current) {
+async function getPreviousMembershipCredits(userId, plan, interval, invoiceId) {
+  const includedCredits = getMembershipTokenCredits(plan, interval);
+  // Monthly grants have not changed. Annual Plus can have been purchased under the old allowance.
+  if (plan !== "plus" || interval !== "year" || !invoiceId) return includedCredits;
+  const annualGrant = "membership-plus-year:" + invoiceId;
+  const upgradeGrant = "membership-upgrade:" + invoiceId;
+  const params = new URLSearchParams({
+    select: "stripe_session_id,token_amount",
+    user_id: "eq." + userId,
+    stripe_session_id: "in.(" + annualGrant + "," + upgradeGrant + ")",
+  });
+  const rows = await supabaseRequest("/rest/v1/ai_token_purchases?" + params);
+  const grant = Array.isArray(rows) ? rows[0] : null;
+  if (!grant) return includedCredits;
+  const priorMonthlyCredits = grant.stripe_session_id === upgradeGrant ? PLUS_MONTHLY_AI_TOKEN_CREDITS : 0;
+  return grant.token_amount + priorMonthlyCredits;
+}
+
+async function getMembershipUpgradeCredit(userId, current) {
   const { subscription, item } = current;
   if (subscription.status !== "active" || subscription.collection_method !== "charge_automatically"
       || subscription.schedule || subscription.cancel_at || subscription.cancel_at_period_end || subscription.pause_collection) {
@@ -13154,7 +13173,8 @@ async function getMembershipUpgradeCredit(current) {
   if (intent?.status !== "succeeded" || charge?.disputed || !Number.isSafeInteger(credit) || credit <= 0) {
     throw membershipUpgradeError("The current payment could not be verified for upgrade credit.");
   }
-  return { invoiceId, credit };
+  const previousCredits = await getPreviousMembershipCredits(userId, current.plan, current.interval, invoiceId);
+  return { invoiceId, credit, previousCredits };
 }
 
 async function makeMembershipUpgradeQuote(current, plan, interval, payment) {
@@ -13170,7 +13190,7 @@ async function makeMembershipUpgradeQuote(current, plan, interval, payment) {
     unitAmount: price.unit_amount, due: price.unit_amount - payment.credit, currency: price.currency,
     product: getStripePriceId(price.product),
     xpMultiplier: current.plan === "pro" ? 2 : 1.5,
-    tokens: getMembershipTokenCredits(plan, interval) - getMembershipTokenCredits(current.plan, current.interval),
+    tokens: Math.max(0, getMembershipTokenCredits(plan, interval) - payment.previousCredits),
   };
 }
 
@@ -13204,7 +13224,10 @@ async function recordMembershipUpgradeInvoice(invoice) {
     userId: user.id, category: "purchases", sourceType: "stripe_membership_upgrade", sourceId: invoice.id,
     title, amountDelta: -invoice.amount_paid, unit: "usd_cents", status: "confirmed", note: "Paid securely with Stripe",
   });
-  const tokens = getMembershipTokenCredits(plan, interval) - getMembershipTokenCredits(previousPlan, previousInterval);
+  const quotedTokens = Number(line.metadata.upgradeTokens);
+  const tokens = Number.isSafeInteger(quotedTokens) && quotedTokens >= 0
+    ? quotedTokens
+    : getMembershipTokenCredits(plan, interval) - await getPreviousMembershipCredits(user.id, previousPlan, previousInterval, line.metadata.sourceInvoiceId);
   if (tokens > 0) {
     await supabaseRequest("/rest/v1/rpc/grant_ai_token_purchase", {
       method: "POST",
@@ -13236,7 +13259,7 @@ app.get("/auth/membership-upgrades", async (req, res) => {
             due: invoice.amount_due, currency: invoice.currency, xpMultiplier: plan === "pro" ? 2 : 1.5, pending: true,
           }];
         } else {
-          const payment = await getMembershipUpgradeCredit(current);
+          const payment = await getMembershipUpgradeCredit(user.id, current);
           const options = await Promise.allSettled(targets.map(([targetPlan, targetInterval]) =>
             makeMembershipUpgradeQuote(current, targetPlan, targetInterval, payment)));
           quotes = options.filter(result => result.status === "fulfilled").map(result => publicMembershipUpgradeQuote(result.value));
@@ -13275,7 +13298,7 @@ app.post("/auth/membership-upgrades", async (req, res) => {
       }
       throw membershipUpgradeError("Finish or cancel your pending upgrade in Billing first.");
     }
-    const payment = await getMembershipUpgradeCredit(current);
+    const payment = await getMembershipUpgradeCredit(user.id, current);
     const quote = await makeMembershipUpgradeQuote(current, plan, interval, payment);
     if (priceId !== quote.priceId || invoiceId !== quote.invoiceId || due !== quote.due) {
       throw membershipUpgradeError("This upgrade price changed. Refresh the plans and try again.");
@@ -13295,7 +13318,7 @@ app.post("/auth/membership-upgrades", async (req, res) => {
         price_data: { product: quote.product, unit_amount: -quote.credit, currency: quote.currency },
         metadata: {
           rblxMembershipUpgrade: "true", sourceInvoiceId: quote.invoiceId, priceId: quote.priceId,
-          previousPlan: current.plan, previousInterval: current.interval, plan, interval,
+          previousPlan: current.plan, previousInterval: current.interval, plan, interval, upgradeTokens: String(quote.tokens),
         },
       }],
       expand: ["latest_invoice"],
@@ -13328,11 +13351,11 @@ app.get("/auth/membership-pricing", async (_req, res) => {
       getRecurringProductPrices(STRIPE_PRO_PRODUCT_ID),
       STRIPE_PRO_ANNUAL_PRICE_ID ? stripeClient.prices.retrieve(STRIPE_PRO_ANNUAL_PRICE_ID) : Promise.resolve(null),
     ]);
-    const byInterval = (prices, interval) => serializeMembershipPrice(prices.find((price) => price?.recurring?.interval === interval));
+    const byInterval = (prices, interval, plan) => serializeMembershipPrice(prices.find((price) => price?.recurring?.interval === interval), plan);
     return res.json({
       ok: true,
-      plus: { month: serializeMembershipPrice(plusMonthly), year: byInterval(plusPrices, "year") },
-      pro: { month: byInterval(proPrices, "month"), year: serializeMembershipPrice(configuredProAnnual) || byInterval(proPrices, "year") },
+      plus: { month: serializeMembershipPrice(plusMonthly, "plus"), year: byInterval(plusPrices, "year", "plus") },
+      pro: { month: byInterval(proPrices, "month", "pro"), year: serializeMembershipPrice(configuredProAnnual, "pro") || byInterval(proPrices, "year", "pro") },
     });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Could not load membership pricing." });

@@ -868,6 +868,19 @@
       50% { box-shadow: 0 0 26px rgb(var(--billing-glow) / 76%), inset 0 0 16px rgb(var(--billing-glow) / 27%); }
     }
 
+    @keyframes membershipBluePulse {
+      0%, 100% {
+        translate: 0 0;
+        box-shadow: 0 0 3px 1px #80c9ff9e, 0 0 16px #3a83ff97, inset 0 0 12px #63b4ff5c;
+        text-shadow: 0 0 4px #b1d8ff69;
+      }
+      50% {
+        translate: 0 -2px;
+        box-shadow: 0 0 7px 2px #9bdbffd9, 0 0 32px #408bffed, inset 0 0 21px #89cdff9e;
+        text-shadow: 0 0 10px #c4e6ffdc;
+      }
+    }
+
     .coupon-code {
       margin-top: 8px;
       display: inline-flex;
@@ -926,9 +939,10 @@
 
     #plansGrid .plan-card .cta.is-billing-action:is(.is-owned,.is-upgrade) {
       --billing-glow: 75 150 255;
-      background: linear-gradient(135deg, #245ace, #143c78) !important;
-      border-color: #83baff !important;
-      animation-duration: 2.5s !important;
+      background: linear-gradient(135deg, #246ee0, #163d89) !important;
+      border-color: #8cc9ff !important;
+      box-shadow: 0 0 18px #3a83ffb8;
+      animation: membershipBluePulse 2.15s ease-in-out infinite !important;
     }
 
     #plansGrid .cta.is-owned:disabled {
@@ -1335,7 +1349,7 @@
     .billing-toggle button { min-height:36px; border:0; border-radius:999px; padding:0 15px; cursor:pointer; color:#aebbd0; background:transparent; font:800 11px/1 Arial,sans-serif; }
     .billing-toggle button.is-active { color:#07101c; background:linear-gradient(135deg,#38e6e0,#79a4ff); box-shadow:0 7px 16px rgba(56,230,224,.2); }
     .annual-saving:not([hidden]) { display:inline-block; margin-left:6px; padding:3px 5px; border-radius:6px; background:#163529; color:#a5ffc0; font-size:9px; font-weight:900; }.price-value .annual-list-price { margin-right:7px; color:#ff8a95; text-decoration:line-through; text-decoration-color:#ff4858; text-decoration-thickness:2px; font-size:.58em; vertical-align:middle; }.price-value .annual-sale-price { color:inherit; }.price-save { min-height:18px; }
-    .pro-sale-callout { display:inline-flex; align-items:center; gap:5px; margin-top:7px; padding:5px 8px; border:1px solid rgba(112,255,220,.38); border-radius:999px; color:#bfffee; background:rgba(22,119,99,.18); font-size:9px; font-weight:900; letter-spacing:.03em; }.pro-sale-callout strong { color:#fff2b7; }.sale-price-old { margin-right:7px; color:#ff9ca6; text-decoration:line-through; text-decoration-color:#ff4858; text-decoration-thickness:2px; font-size:.58em; vertical-align:middle; }.annual-credit-old { color:#ff9ca6; text-decoration:line-through; text-decoration-color:#ff4858; text-decoration-thickness:2px; }.annual-credit-bonus { display:block; margin-top:3px; color:#90f6d5; font-size:9px; font-weight:900; }
+    .pro-sale-callout { display:inline-flex; align-items:center; gap:5px; margin-top:7px; padding:5px 8px; border:1px solid rgba(112,255,220,.38); border-radius:999px; color:#bfffee; background:rgba(22,119,99,.18); font-size:9px; font-weight:900; letter-spacing:.03em; }.pro-sale-callout strong { color:#fff2b7; }.sale-price-old { margin-right:7px; color:#ff9ca6; text-decoration:line-through; text-decoration-color:#ff4858; text-decoration-thickness:2px; font-size:.58em; vertical-align:middle; }
     /* With Free out of the storefront, Plus and Pro each get a full-width card. */
     @media (min-width:901px) {
       .subscriptions-main { max-width:1280px; }
@@ -1622,7 +1636,7 @@
 
             <div class="plus-highlight" style="background: radial-gradient(circle at top right, rgba(255, 190, 78, 0.18), transparent 35%), linear-gradient(180deg, rgba(255,255,255,0.055), rgba(255,255,255,0.02));">
               <div class="plus-highlight-title">Pro creator upgrades</div>
-              <div class="plus-highlight-copy" id="proAnnualTokenHighlight">Choose annual Pro to receive <span class="annual-credit-old">2,400</span> 3,000 AI credits instantly <span class="annual-credit-bonus">+600 Bonus AI Tokens</span>, or get 200 AI credits after each successful monthly Pro payment.</div>
+              <div class="plus-highlight-copy" id="proAnnualTokenHighlight">Choose annual Pro to receive 2,400 AI credits after payment, or get 200 AI credits each month with monthly Pro.</div>
             </div>
 
             <div class="plan-grid">
@@ -1867,24 +1881,30 @@
             var effective = formatMembershipPrice({ unitAmount: annual.unitAmount / 12, currency: annual.currency });
             var comparison = String(monthly.currency).toLowerCase() === String(annual.currency).toLowerCase()
               ? " vs " + formatMembershipPrice(monthly) + "/mo billed monthly" : "";
-            element.textContent = "Billed yearly · " + effective + "/mo equivalent" + comparison;
+            element.textContent = "Billed yearly · About " + effective + "/mo" + comparison;
           });
           var isAnnualBilling = billingInterval === "year";
-          var plusUpgrade = getUpgradeQuote("plus");
-          var proUpgrade = getUpgradeQuote("pro");
-          if (plusTokenBenefit) plusTokenBenefit.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">360</span> 500 AI Credits Every Year <small class="annual-credit-bonus">+140 Bonus AI Tokens</small>' : "30 Tokens Every Month";
-          if (plusTokenPerkIcon) plusTokenPerkIcon.textContent = isAnnualBilling ? "500" : "30";
-          if (plusTokenPerkTitle) plusTokenPerkTitle.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">360</span> 500 AI Credits Every Year <small class="annual-credit-bonus">+140 Bonus AI Tokens</small>' : "30 tokens every month";
-          if (plusTokenPerkCopy) plusTokenPerkCopy.textContent = plusUpgrade?.tokens > 0
-            ? plusUpgrade.tokens.toLocaleString() + " additional AI credits are added after the upgrade payment."
-            : isAnnualBilling ? "All 500 AI tokens are added instantly after your successful annual Plus payment." : "A fresh 30 AI tokens are added after every successful Plus monthly payment.";
-          if (proTokenBenefit) proTokenBenefit.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">2,400</span> 3,000 AI Credits Every Year <small class="annual-credit-bonus">+600 Bonus AI Tokens</small>' : "200 AI Credits Every Month";
-          if (proTokenPerkIcon) proTokenPerkIcon.textContent = isAnnualBilling ? "3000" : "200";
-          if (proTokenPerkTitle) proTokenPerkTitle.innerHTML = isAnnualBilling ? '<span class="annual-credit-old">2,400</span> 3,000 AI Credits Every Year <small class="annual-credit-bonus">+600 Bonus AI Tokens</small>' : "200 AI Credits Every Month";
-          if (proTokenPerkCopy) proTokenPerkCopy.textContent = proUpgrade?.tokens > 0
-            ? proUpgrade.tokens.toLocaleString() + " additional AI credits are added after the upgrade payment."
-            : isAnnualBilling ? "All 3,000 AI credits are added instantly after your successful annual Pro payment." : "A fresh 200 AI credits are added after every successful Pro monthly payment.";
-          if (proAnnualTokenHighlight) proAnnualTokenHighlight.innerHTML = isAnnualBilling ? 'Annual Pro includes <span class="annual-credit-old">2,400</span> 3,000 AI credits instantly <span class="annual-credit-bonus">+600 Bonus AI Tokens</span>.' : "Choose annual Pro for 3,000 AI credits instantly, or get 200 AI credits after each successful monthly Pro payment.";
+          var proAnnualCredits = membershipPricing?.pro?.year?.aiCredits ?? 2400;
+          [
+            { plan: "plus", benefit: plusTokenBenefit, icon: plusTokenPerkIcon, title: plusTokenPerkTitle, copy: plusTokenPerkCopy },
+            { plan: "pro", benefit: proTokenBenefit, icon: proTokenPerkIcon, title: proTokenPerkTitle, copy: proTokenPerkCopy }
+          ].forEach(function (perk) {
+            var isPro = perk.plan === "pro";
+            var credits = selectedMembershipPrice(perk.plan)?.aiCredits ?? (isAnnualBilling
+              ? (isPro ? proAnnualCredits : 1000) : (isPro ? 200 : 30));
+            var count = credits.toLocaleString("en-US");
+            var label = count + " AI Credits " + (isAnnualBilling ? "Every Year" : "Every Month");
+            var upgrade = getUpgradeQuote(perk.plan);
+            if (perk.benefit) perk.benefit.textContent = label;
+            if (perk.icon) perk.icon.textContent = count;
+            if (perk.title) perk.title.textContent = label;
+            if (perk.copy) perk.copy.textContent = upgrade?.tokens > 0
+              ? upgrade.tokens.toLocaleString("en-US") + " additional AI credits are added after the upgrade payment."
+              : count + " AI credits are added after each successful " + (isAnnualBilling ? "annual" : "monthly") + " " + (isPro ? "Pro" : "Plus") + " payment.";
+          });
+          if (proAnnualTokenHighlight) proAnnualTokenHighlight.textContent = isAnnualBilling
+            ? "Annual Pro includes " + proAnnualCredits.toLocaleString("en-US") + " AI credits after each successful annual payment."
+            : "Choose annual Pro to receive " + proAnnualCredits.toLocaleString("en-US") + " AI credits after payment, or get 200 AI credits each month with monthly Pro.";
           priceSavings.forEach(function(element) {
             var plan = element.getAttribute("data-membership-save");
             var quote = getUpgradeQuote(plan);
